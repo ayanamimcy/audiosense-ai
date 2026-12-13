@@ -13,12 +13,14 @@ export function Dialog({
   children,
   footer,
   className,
+  fullscreen = false,
 }: {
   title: React.ReactNode;
   onClose: () => void;
   children: React.ReactNode;
   footer?: React.ReactNode;
   className?: string;
+  fullscreen?: boolean;
 }) {
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -33,7 +35,8 @@ export function Dialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-stone-900/40 sm:items-start sm:p-4 sm:pt-[10vh]"
+      className={cn('fixed inset-0 z-50 flex justify-center bg-stone-900/40',
+        !fullscreen && 'items-end sm:items-start sm:p-4 sm:pt-[10vh]')}
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
@@ -42,11 +45,12 @@ export function Dialog({
         role="dialog"
         aria-modal="true"
         className={cn(
-          'flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl sm:max-w-lg sm:rounded-2xl',
+          'flex w-full flex-col overflow-hidden bg-white shadow-2xl',
+          fullscreen ? 'h-dvh' : 'max-h-[92dvh] rounded-t-2xl sm:max-w-lg sm:rounded-2xl',
           className,
         )}
       >
-        <div className="flex shrink-0 items-center gap-3 px-5 pt-4 pb-2">
+        <div className={cn('flex shrink-0 items-center gap-3 px-5', fullscreen ? 'border-b border-stone-200 py-2' : 'pt-4 pb-2')}>
           <h2 className="flex-1 text-lg font-semibold text-stone-900">{title}</h2>
           <button
             type="button"
@@ -57,7 +61,7 @@ export function Dialog({
             <X className="h-5 w-5" />
           </button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto custom-scrollbar px-5 pb-5">{children}</div>
+        <div className={cn('min-h-0 flex-1', fullscreen ? 'overflow-hidden' : 'overflow-y-auto custom-scrollbar px-5 pb-5')}>{children}</div>
         {footer ? (
           <div className="flex shrink-0 items-center gap-2 border-t border-stone-200 bg-stone-50 px-5 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:pb-3">
             {footer}

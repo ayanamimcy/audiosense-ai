@@ -1,0 +1,61 @@
+# Isolated validation on the app host. Only an SSH socket is shared with the host.
+name: audiosense-check-1213
+x-base: &base
+  image: audiosense-app:as-20261213-r1
+  pull_policy: never
+  init: true
+  volumes: ["check-data:/app/runtime-data", "check-uploads:/app/uploads"]
+  environment:
+    NODE_ENV: production
+    PORT: "5090"
+    ALLOW_REGISTRATION: "true"
+    DB_TYPE: pg
+    DATABASE_URL: postgres://postgres:${CHECK_PASSWORD:?Set a temporary random password}@db:5432/checkdb
+    AUTO_RUN_MIGRATIONS: "false"
+    UPLOAD_DIR: /app/uploads
+    LOCAL_AUDIO_ENGINE_ENABLED: "true"
+    LOCAL_AUDIO_ENGINE_AUTOSTART: "false"
+    LOCAL_AUDIO_ENGINE_URL: http://relay:8765
+    LOCAL_AUDIO_ENGINE_MODEL: large-v2
+    TRANSCRIPTION_PROVIDER: local-python
+    SUBTITLE_SPLIT_ENABLED: "false"
+    AUTO_GENERATE_SUMMARY: "false"
+    WORKER_IDLE_MS: "500"
+services:
+  db:
+    image: pgvector/pgvector:0.8.5-pg17-trixie
+    pull_policy: never
+    tmpfs: ["/var/lib/postgresql/data"]
+    environment:
+      POSTGRES_PASSWORD: ${CHECK_PASSWORD:?Set a temporary random password}
+      POSTGRES_DB: checkdb
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "checkdb"]
+      interval: 2s
+      retries: 15
+  relay:
+    image: audiosense-app:as-20261213-r1
+    pull_policy: never
+    healthcheck: {disable: true}
+    volumes: ["./relay:/relay:ro"]
+    command:
+      - node
+      - -e
+      - |
+        const net = require('node:net');
+        net.createServer(s => {
+          const dst = net.connect('/relay/runtime.sock');
+          s.on('error', () => dst.destroy());
+          dst.on('error', () => s.destroy());
+          s.pipe(dst).pipe(s);
+        }).listen(8765);
+  app:
+    <<: *base
+    ports: ["127.0.0.1:15090:5090"]
+  worker:
+    <<: *base
+    command: ["npm", "run", "worker"]
+    healthcheck: {disable: true}
+volumes:
+  check-data:
+  check-uploads:

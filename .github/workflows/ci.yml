@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+      - codex/live-captions
 
 permissions:
   contents: read

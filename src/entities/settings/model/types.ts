@@ -52,6 +52,7 @@ export interface LlmSettings {
 export interface UserSettings {
   currentWorkspaceId: string;
   parseLanguage: string;
+  translateTo: string;
   enableDiarization: boolean;
   defaultProvider: string;
   fallbackProviders: string[];

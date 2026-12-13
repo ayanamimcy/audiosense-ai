@@ -108,3 +108,12 @@ test('user-settings-schema', async (t) => {
     assert.ok(!result.openaiWhisper.baseUrl.endsWith('/'));
   });
 });
+
+test('recording languages default to auto and Chinese and allow translation off', () => {
+  assert.equal(getDefaultSettings().parseLanguage, 'auto');
+  assert.equal(getDefaultSettings().translateTo, 'zh');
+  for (const translateTo of ['off', 'ja', 'en', 'ko', 'fr', 'de', 'es']) {
+    assert.equal(sanitizeUserSettings({ translateTo }).translateTo, translateTo);
+  }
+  assert.equal(sanitizeUserSettings({ translateTo: 'auto' }).translateTo, 'zh');
+});

@@ -1,0 +1,33 @@
+# Merge only this service into the existing ai-services stack on the GPU host.
+name: ai-services
+services:
+  audiosense-runtime:
+    image: ${LOCAL_AUDIO_RUNTIME_IMAGE:-audiosense-runtime:as-20261213-r1}
+    pull_policy: never
+    container_name: local-audio-runtime
+    cpuset: "0-11"
+    init: true
+    restart: unless-stopped
+    ports: ["8765:8765"]
+    environment:
+      LOCAL_AUDIO_ENGINE_HOST: 0.0.0.0
+      LOCAL_AUDIO_ENGINE_PORT: "8765"
+      LOCAL_AUDIO_ENGINE_DEVICE: cuda
+      LOCAL_AUDIO_ENGINE_COMPUTE_TYPE: float16
+      LOCAL_AUDIO_ENGINE_DOWNLOAD_ROOT: /models
+      HF_HOME: /cache/huggingface
+      TRANSFORMERS_CACHE: /cache/huggingface
+      TORCH_HOME: /cache/torch
+    volumes:
+      - ${MODEL_CACHE_PATH:?Set MODEL_CACHE_PATH}:/models
+      - ${MODEL_CACHE_PATH:?Set MODEL_CACHE_PATH}:/cache/huggingface
+      - ${GPU_UPLOAD_PATH:?Set GPU_UPLOAD_PATH}:/app/uploads
+      - ${TORCH_CACHE_PATH:?Set TORCH_CACHE_PATH}:/cache/torch
+    shm_size: 8gb
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

@@ -8,7 +8,7 @@ x-node-environment: &node-environment
   DB_POOL_MAX: ${DB_POOL_MAX:-5}
   AUTO_RUN_MIGRATIONS: ${AUTO_RUN_MIGRATIONS:-false}
   TRUST_PROXY: ${TRUST_PROXY:-1}
-  CORS_ORIGIN: https://your-domain.com
+  CORS_ORIGIN: ${CORS_ORIGIN:-https://your-domain.com}
   UPLOAD_DIR: /app/uploads
   UPLOAD_MAX_FILE_SIZE_BYTES: ${UPLOAD_MAX_FILE_SIZE_BYTES:-2147483648}
   ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-false}
@@ -43,7 +43,7 @@ services:
     init: true
     restart: unless-stopped
     ports:
-      - "${PORT:-3000}:${PORT:-3000}"
+      - "${PORT:-3000}:3000"
     environment: *node-environment
     volumes: *node-volumes
     depends_on:
@@ -55,6 +55,8 @@ services:
     init: true
     restart: unless-stopped
     command: ["npm", "run", "worker"]
+    healthcheck:
+      disable: true
     environment:
       <<: *node-environment
       WORKER_IDLE_MS: ${WORKER_IDLE_MS:-3000}

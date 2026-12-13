@@ -72,6 +72,7 @@ export class LocalPythonProvider extends BaseTranscriptionProvider {
         contentType: input.mimeType || 'application/octet-stream',
       },
     );
+    if (input.bilingualRecording) formData.append('bilingual_recording', 'true');
     formData.append('language', input.language && input.language !== 'auto' ? input.language : '');
     formData.append('diarization', String(Boolean(input.diarization)));
     formData.append('word_timestamps', String(Boolean(input.wordTimestamps || input.diarization)));
@@ -84,8 +85,8 @@ export class LocalPythonProvider extends BaseTranscriptionProvider {
         : '',
     );
     formData.append('diarization_strategy', readString(this.config.diarizationStrategy) || '');
-    formData.append('backend', readString(this.config.backendId) || '');
-    formData.append('model_name', readString(this.config.modelName) || '');
+    formData.append('backend', input.bilingualRecording ? 'faster-whisper' : readString(this.config.backendId) || '');
+    formData.append('model_name', input.bilingualRecording ? 'large-v3-turbo' : readString(this.config.modelName) || '');
     formData.append('hf_token', readString(this.config.hfToken) || '');
     formData.append('request_id', input.requestId || '');
 

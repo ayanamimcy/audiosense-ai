@@ -1,0 +1,3 @@
+# AudioSense follow-up work
+
+- [ ] Add native iPhone recording with Capacitor and Swift. Reuse the React interface, authenticated upload workflow and existing GPU pipeline. Configure microphone permission, the audio background mode and an AVAudioSession recording category. Persist audio locally during lock, interruptions and network outages. Keep the web recording path for browsers. Test on a physical iPhone with the side button, auto-lock, calls, Bluetooth changes and reconnection. Verify audio continuity by playback and duration, then verify upload and bilingual review. Treat continuous background captions as a separate capability.

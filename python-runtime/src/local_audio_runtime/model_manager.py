@@ -59,6 +59,14 @@ class ModelManager:
     def _idle_unload(self) -> None:
         with self._transcription_lock:
             logger.info("Idle timeout reached (%ds) — unloading models to free memory", self._idle_timeout)
+            self.release_models()
+
+    def release_models(self) -> None:
+        """Release cached models only after any active file transcription finishes."""
+        with self._transcription_lock:
+            self._cancel_idle_timer()
+            if self._backend is None and self._diarization_engine is None and self._alignment_engine is None:
+                return
             self.unload_backend()
             with self._lock:
                 if self._diarization_engine is not None:
@@ -151,6 +159,7 @@ class ModelManager:
         if (
             not self._config.whisperx_alignment
             or runtime_backend.backend_name != "faster-whisper"
+            or language == "ja-en"
             or task == "translate"
             or not result.get("segments")
         ):

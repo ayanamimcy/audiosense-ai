@@ -1,0 +1,5 @@
+# Only for an existing runtime with matching dependencies. Run from python-runtime/.
+ARG BASE=ghcr.io/ayanamimcy/audiosense-ai-local-runtime-cuda@sha256:d3bce033e84fed3700f32c11361cf04640df09e443d696b0a426bb03b1bad88d
+FROM ${BASE}
+COPY src/ /app/src/
+RUN python -c "import local_audio_runtime.server, transformers, faster_whisper; assert transformers.__version__ == '4.57.6' and faster_whisper.__version__ == '1.2.1'"

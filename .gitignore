@@ -42,3 +42,5 @@ Thumbs.db
 runtime-data/.user-settings.key
 .user-settings.key
 .claude/
+
+deploy/local/

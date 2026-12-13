@@ -25,3 +25,11 @@ python-runtime/*.egg-info
 .DS_Store
 .idea
 .vscode
+.env.*
+runtime-data
+dist-server
+**/__pycache__
+**/.user-settings.key
+.claude
+
+deploy/local/

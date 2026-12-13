@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { useAppDataContext } from '@/app/providers/app-data-context';
 import { cn } from '@/shared/lib/cn';
-import { LANGUAGE_OPTIONS } from '@/shared/lib/constants';
+import { LANGUAGE_OPTIONS, TRANSLATION_OPTIONS } from '@/shared/lib/constants';
 import type { UserSettings } from '@/entities/settings';
 
 export interface RecordingOptionsValue {
@@ -10,6 +10,8 @@ export interface RecordingOptionsValue {
   tags: string;
   provider: string;
   language: string;
+  translateTo: string;
+  review: boolean;
 }
 
 export function buildUploadMetadata(
@@ -22,6 +24,10 @@ export function buildUploadMetadata(
     diarization: String(userSettings?.enableDiarization !== false),
     sourceType,
   };
+  if (sourceType === 'record') {
+    meta.translateTo = options.translateTo;
+    meta.reviewRecording = String(options.review);
+  }
   if (options.notebookId) meta.notebookId = options.notebookId;
   if (options.tags.trim()) meta.tags = options.tags;
   if (options.provider) meta.provider = options.provider;
@@ -34,10 +40,12 @@ export const fieldClassName =
 export function RecordingOptions({
   value,
   onChange,
+  recording,
   disabled = false,
 }: {
   value: RecordingOptionsValue;
   onChange: (next: RecordingOptionsValue) => void;
+  recording: boolean;
   disabled?: boolean;
 }) {
   const { notebooks, capabilities, userSettings } = useAppDataContext();
@@ -48,7 +56,6 @@ export function RecordingOptions({
   const providerLabel = value.provider
     ? providers.find((item) => item.id === value.provider)?.label || value.provider
     : defaultProviderLabel;
-  const languageLabel = LANGUAGE_OPTIONS.find((option) => option.value === value.language)?.label || value.language;
 
   return (
     <div className="mt-4">
@@ -82,6 +89,46 @@ export function RecordingOptions({
         </label>
       </div>
 
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        <label className="flex flex-col gap-1.5">
+          <span className="text-sm font-medium text-stone-700">Language</span>
+          <select
+            value={value.language}
+            disabled={disabled}
+            onChange={(event) => onChange({ ...value, language: event.target.value })}
+            className={fieldClassName}
+          >
+            {LANGUAGE_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>{option.label}</option>
+            ))}
+          </select>
+        </label>
+        {recording && (
+          <label className="flex flex-col gap-1.5">
+            <span className="text-sm font-medium text-stone-700">Translate to</span>
+            <select value={value.translateTo} disabled={disabled} className={fieldClassName}
+              onChange={event => onChange({ ...value, translateTo: event.target.value })}>
+              {TRANSLATION_OPTIONS.map(option => (
+                <option key={option.value} value={option.value}>{option.label}</option>
+              ))}
+            </select>
+          </label>
+        )}
+      </div>
+      {recording && (
+        <div className="mt-2 space-y-3">
+          <p className="text-xs text-stone-500">
+            {value.language === 'auto' && 'Auto Detect · Japanese (preferred) / English. '}
+            {value.language === value.translateTo ? 'Matching languages show the original only.' :
+              value.translateTo === 'zh' ? 'Simplified Chinese.' : ''}
+          </p>
+          <label className="flex items-center gap-2 text-sm text-stone-700">
+            <input type="checkbox" checked={value.review} disabled={disabled}
+              onChange={event => onChange({ ...value, review: event.target.checked })} />
+            Review transcript after recording
+          </label>
+        </div>
+      )}
       <button
         type="button"
         onClick={() => setIsAdvancedOpen((current) => !current)}
@@ -90,7 +137,7 @@ export function RecordingOptions({
       >
         <ChevronRight className={cn('h-4 w-4 shrink-0 transition-transform', isAdvancedOpen && 'rotate-90')} />
         <span className="font-medium">Transcription</span>
-        <span className="ml-auto truncate text-stone-500">{providerLabel} · {languageLabel}</span>
+        <span className="ml-auto truncate text-stone-500">{providerLabel}</span>
       </button>
 
       {isAdvancedOpen ? (
@@ -108,19 +155,6 @@ export function RecordingOptions({
                 <option key={item.id} value={item.id} disabled={!item.configured}>
                   {item.label}{item.configured ? '' : ' (not set up)'}
                 </option>
-              ))}
-            </select>
-          </label>
-          <label className="flex flex-col gap-1.5">
-            <span className="text-sm font-medium text-stone-700">Language</span>
-            <select
-              value={value.language}
-              disabled={disabled}
-              onChange={(event) => onChange({ ...value, language: event.target.value })}
-              className={fieldClassName}
-            >
-              {LANGUAGE_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>{option.label}</option>
               ))}
             </select>
           </label>

@@ -12,6 +12,10 @@ export interface TranscriptWord {
 }
 
 export interface TranscriptSegment {
+  originalText?: string;
+  translationZh?: string; // Legacy saved recordings
+  translation?: string;
+  language?: string;
   id: string;
   start: number;
   end: number;
@@ -81,6 +85,7 @@ export interface TranscriptionResult {
 }
 
 export interface TranscriptionJobInput {
+  bilingualRecording?: boolean;
   requestId?: string;
   signal?: AbortSignal;
   filePath: string;

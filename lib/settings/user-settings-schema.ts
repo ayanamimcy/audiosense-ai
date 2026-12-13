@@ -4,6 +4,7 @@ import {
   type LocalRuntimeCatalog,
 } from '../audio-engine/local-runtime-catalog.js';
 import { KNOWN_PROVIDER_IDS } from '../audio-engine/providers/catalog.js';
+import { translationTarget } from '../shared/languages.js';
 import config from '../config.js';
 
 export type RetrievalMode = 'hybrid' | 'fts' | 'vector';
@@ -48,6 +49,7 @@ export interface SubtitleSplitSettings {
 export interface UserSettings {
   currentWorkspaceId: string;
   parseLanguage: string;
+  translateTo: string;
   enableDiarization: boolean;
   defaultProvider: string;
   fallbackProviders: string[];
@@ -100,6 +102,7 @@ export function getDefaultSettings(): UserSettings {
   return {
     currentWorkspaceId: '',
     parseLanguage: 'auto',
+    translateTo: 'zh',
     enableDiarization: true,
     defaultProvider: config.transcription.defaultProvider,
     fallbackProviders: [],
@@ -203,6 +206,7 @@ export function sanitizeUserSettings(
   return {
     currentWorkspaceId: readOptionalString(merged.currentWorkspaceId),
     parseLanguage: readString(merged.parseLanguage, base.parseLanguage),
+    translateTo: translationTarget(merged.translateTo, base.translateTo),
     enableDiarization: readBool(merged.enableDiarization, base.enableDiarization),
     defaultProvider,
     fallbackProviders,
@@ -297,6 +301,7 @@ export function toClientUserSettings(
   const clientSettings: ClientUserSettings = {
     currentWorkspaceId: settings.currentWorkspaceId,
     parseLanguage: settings.parseLanguage,
+    translateTo: settings.translateTo,
     enableDiarization: settings.enableDiarization,
     defaultProvider: settings.defaultProvider,
     fallbackProviders: [...settings.fallbackProviders],

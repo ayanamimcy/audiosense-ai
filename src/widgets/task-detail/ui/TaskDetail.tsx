@@ -39,7 +39,8 @@ function buildTranscriptClipboardText(task: Task) {
     return task.segments
       .map((segment) => {
         const speaker = segment.speaker?.trim() ? `${segment.speaker}: ` : '';
-        return `[${formatTime(segment.start)} - ${formatTime(segment.end)}] ${speaker}${segment.text}`.trim();
+        const source = `[${formatTime(segment.start)} - ${formatTime(segment.end)}] ${speaker}${segment.text}`.trim();
+        return segment.translation ? `${source}\n${segment.translation}` : source;
       })
       .join('\n\n');
   }

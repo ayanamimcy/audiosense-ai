@@ -93,6 +93,7 @@ export function TaskStatusView({
     );
   }
 
+  const reviewing = task.status === 'processing' && task.metadata?.reviewStatus === 'reviewing';
   const transcribeState: StepState =
     task.status === 'processing' ? 'current' : task.status === 'blocked' ? 'waiting' : 'upcoming';
   const transcribeDetail =
@@ -108,11 +109,12 @@ export function TaskStatusView({
       <ol className="flex flex-col gap-3.5">
         <Step state="done" label="Uploaded" />
         <Step
-          state={task.status === 'pending' ? 'current' : transcribeState}
+          state={reviewing ? 'done' : task.status === 'pending' ? 'current' : transcribeState}
           label={task.status === 'blocked' ? 'Waiting for transcription service' : 'Transcribing'}
           detail={transcribeDetail}
         />
-        {userSettings?.enableDiarization !== false ? <Step state="upcoming" label="Identify speakers" /> : null}
+        {userSettings?.enableDiarization !== false ? <Step state={reviewing ? "done" : "upcoming"} label="Identify speakers" /> : null}
+        {reviewing && <Step state="current" label={task.metadata?.reviewRecording === false ? 'Translating transcript' : 'Reviewing the full transcript'} />}
         {userSettings?.autoGenerateSummary ? <Step state="upcoming" label="Write summary" /> : null}
       </ol>
       <button
