@@ -6,6 +6,8 @@ import { LANGUAGE_OPTIONS, translationTarget } from '../lib/shared/languages.js'
 import config from '../lib/config.js';
 
 const MAX_BUFFER = 32000 * 10;
+// The browser sends up to 60 s of audio at once after a cold runtime becomes ready.
+const MAX_UPSTREAM_BUFFER = 32000 * 70;
 
 export function attachCaptionProxy(server: Server) {
   const gateway = new WebSocketServer({ noServer: true, maxPayload: 32000, perMessageDeflate: false });
@@ -58,7 +60,7 @@ async function relay(client: WebSocket, language: string, target: string) {
     if (runtime.readyState !== WebSocket.OPEN || (!binary && data.toString() !== 'stop')) {
       return client.close(1008);
     }
-    if (runtime.bufferedAmount > MAX_BUFFER) return client.close(1013);
+    if (runtime.bufferedAmount > MAX_UPSTREAM_BUFFER) return client.close(1013);
     runtime.send(data, { binary });
   });
 }

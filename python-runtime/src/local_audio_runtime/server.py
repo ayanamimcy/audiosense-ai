@@ -92,6 +92,11 @@ def _run_transcription(
 @app.on_event("startup")
 def on_startup() -> None:
     logger.info("Local audio runtime starting on %s:%s", config.host, config.port)
+    from .captions import preload_haas
+
+    # Restoring Haas takes about 15 s; do it before the first Japanese caption session.
+    if config.device != "cpu":
+        threading.Thread(target=preload_haas, name="preload-haas", daemon=True).start()
     if config.preload:
         try:
             manager.preload()
@@ -516,6 +521,8 @@ async def captions_socket(websocket: WebSocket) -> None:
         finally:
             if translations:
                 await translations.close()
+            if hasattr(decoder, "close"):
+                await asyncio.to_thread(decoder.close)
             del stream, decoder
             await asyncio.to_thread(release_accelerator_memory)
 
