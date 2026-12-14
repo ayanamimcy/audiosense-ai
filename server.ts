@@ -14,6 +14,7 @@ const log = logger.child('server');
 import type { AuthUser } from './lib/auth/auth.js';
 import { authenticateRequest } from './routes/middleware.js';
 import { asyncRoute } from './routes/middleware.js';
+import { attachCaptionProxy } from './routes/captions.js';
 import { authRouter } from './routes/auth.js';
 import { settingsRouter } from './routes/settings.js';
 import { tasksRouter } from './routes/tasks.js';
@@ -127,9 +128,10 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = app.listen(PORT, '0.0.0.0', () => {
     log.info('Server running', { url: `http://localhost:${PORT}` });
   });
+  attachCaptionProxy(server);
 }
 
 startServer().catch((error) => {

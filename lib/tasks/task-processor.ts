@@ -1,4 +1,5 @@
 import path from 'path';
+import { reviewRecording } from './recording-review.js';
 import {
   findTaskRowById,
   updateTaskRowByIdWhereStatus,
@@ -129,6 +130,7 @@ async function runPrimaryTranscription(ctx: TaskProcessingContext) {
     ctx.userId ?? undefined,
     ctx.provider,
     {
+      bilingualRecording: metadata.reviewRecording === true || typeof metadata.translateTo === 'string',
       filePath: path.join(uploadDir, ctx.task.filename),
       fileName: ctx.displayName,
       mimeType: typeof metadata.originalMimeType === 'string' ? metadata.originalMimeType : undefined,
@@ -162,7 +164,7 @@ async function persistTranscriptionResult(
     summary: null,
     segments: JSON.stringify(result.segments),
     speakers: JSON.stringify(result.speakers),
-    language: result.language || ctx.task.language,
+    language: ctx.metadata.translateTo ? ctx.task.language : result.language || ctx.task.language,
     provider: providerName,
     durationSeconds: result.durationSeconds || null,
     completedAt,
@@ -216,6 +218,23 @@ export async function processQueuedJob(job: TaskJobRow) {
     const transcriptionResult = await runPrimaryTranscription(ctx);
 
     await assertJobActive(job, controller.signal);
+    const proofread = ctx.metadata.reviewRecording === true;
+    const target = typeof ctx.metadata.translateTo === 'string' ? ctx.metadata.translateTo : proofread ? 'zh' : 'off';
+    if (proofread || (target !== 'off' && target !== ctx.task.language)) {
+      const { result } = transcriptionResult;
+      ctx.metadata.reviewStatus = 'reviewing';
+      const saved = await updateTaskRowByIdWhereStatus(ctx.task.id, ['processing'], {
+        transcript: result.text,
+        segments: JSON.stringify(result.segments),
+        metadata: JSON.stringify(ctx.metadata),
+        updatedAt: Date.now(),
+      });
+      if (!saved) throw new TranscriptionCancelledError();
+      ctx.metadata.reviewStatus = await reviewRecording(result, ctx.signal, {
+        target, proofread, language: ctx.task.language || 'auto',
+      });
+      await assertJobActive(job, ctx.signal);
+    }
     const completedAt = await persistTranscriptionResult(ctx, transcriptionResult);
 
     const completedTask = await finalizePrimaryTask(ctx);

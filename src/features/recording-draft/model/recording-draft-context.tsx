@@ -31,7 +31,7 @@ export function RecordingDraftProvider({ children }: { children: React.ReactNode
       if (destination !== LOGOUT_DESTINATION) return;
 
       const confirmed = window.confirm(
-        'A recording is waiting to upload and is only stored in this browser tab. Download it before signing out or closing the app. Continue?',
+        'A recording is waiting to upload. Download it before signing out. Any local backup stays on this device until upload or discard. Continue?',
       );
       if (!confirmed) {
         event.preventDefault();

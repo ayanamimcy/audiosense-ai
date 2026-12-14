@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - codex/live-captions
     tags:
       - 'v*'
   workflow_dispatch:

@@ -27,6 +27,7 @@ export function resetTaskDerivedState(task: TaskLike): string {
 
   // Then clear summary generation state on top of the result
   const metadata = parseJsonField<Record<string, unknown>>(withTagsCleared, {});
+  delete metadata.reviewStatus;
   delete metadata.summaryGenerationStatus;
   delete metadata.summaryGenerationError;
   delete metadata.summaryGenerationRequestId;

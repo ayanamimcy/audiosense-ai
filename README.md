@@ -75,6 +75,34 @@ flowchart LR
 - Per-call LLM tracing: latency, time to first token, token usage, errors, prompt version
 - Docker Compose deployment for app, worker, and CUDA runtime
 
+## Live captions
+
+Under **Settings → Transcription**, set **Language** and **Translate to**. New recordings start with **Auto Detect** (Japanese or English per utterance, Japanese preferred) and **Chinese** (Simplified) unless you saved other defaults. Override either field in **New recording → Record**. Selecting a source language forces it throughout the recording. Available languages are Chinese, English, Japanese, Korean, French, German and Spanish. Choose **Off** to disable translation. Segments already in the target language appear only once. File uploads retain the existing provider language behavior.
+
+**Live captions** starts enabled. Clear it before recording to skip the live preview. Use HTTPS or localhost for microphone and AudioWorklet access. During recording, captions fill the screen. Use **Aa** to enlarge the text. Scroll up to read earlier segments, then use **Jump to live** to resume following. Gray source text is tentative. Translation previews refresh at most once every 1.6 seconds per segment and can lag behind the source. A pause triggers a new translation of the final text. Live previews are temporary.
+
+### Recording on iPhone
+
+Use HTTPS and keep AudioSense in the foreground. Recording requests a screen wake lock and retries when the page becomes visible. iOS 18.4 fixed wake locks for Home Screen web apps. The OS can still refuse or revoke a lock. Pressing the side button, switching apps or taking a call can interrupt capture. Audio missed during an interruption cannot be recovered. If the system ends capture, review the partial recording before uploading it.
+
+Enable **Back up audio on this device** before recording for optional recovery. This stores chunks and recording options in IndexedDB on this browser until upload or discard. After a reload, sign in to the same account and workspace, reopen **New recording → Record**, and choose **Recover recording**. Verify playback first. If an upload was interrupted, check existing recordings before retrying. Storage eviction, delayed chunks or an incomplete media container can limit recovery. Avoid enabling backups on shared devices.
+
+### Review after recording
+
+Stopping the recording uploads the full audio for a fresh transcription. **Review transcript after recording** controls proofreading independently of translation and live preview. The recording retains its language choices across upload retries. Run the worker alongside the app and select the local Python provider with automatic language detection. It uses Faster Whisper large-v3 with VAD and detects Japanese or English per utterance. An explicit language overrides automatic detection. Set LOCAL_AUDIO_RECORDING_MODEL=large-v3-turbo on the worker for a faster, less accurate pass. Cache the model on the runtime first. Live captions use Haas-ja-v1.0-dialogue when the language is Japanese and Whisper turbo for Auto Detect and other languages; images without haas-asr fall back to turbo. Proofreading is off by default because it changed correct wording in evaluation. Without it, the transcript is translated by HY-MT1.5-1.8B and the reviewer model is not loaded. The worker saves this pass before requesting review.
+
+The Python runtime loads [Qwen3-4B-Instruct-2507](https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507) on demand. Cache its weights in advance for offline use. It reviews up to eight segments at a time with surrounding context, proposes targeted edits, then translates the corrected segments into the selected language. Proofreading sees up to 3,000 characters on each side. Translation receives only the corrected batch. Missing translations and suspected Japanese copies in Chinese results are retried individually, then passed to HY-MT after unloading Qwen. The runtime releases the reviewer after the job. The transcript shows both languages and keeps the previous wording for changed lines. If review fails, the saved transcription remains available. Check important names, numbers and commitments against the audio.
+
+Run the updated app and Python runtime together. Set `LOCAL_AUDIO_ENGINE_URL` on the API server to the trusted runtime base URL, for example `http://local-audio-runtime:8765` in Compose. Allow the runtime to download Faster Whisper large-v3-turbo on first use or pre-cache the model in its configured download root. Proxy WebSocket upgrades for `/api/captions` and preserve the original Host header. Keep the Python service on a private network. The browser connects only to the app using its session cookie.
+
+For local translation, rebuild the CUDA runtime or install `pip install -e '.[whisper,translation]'` from `python-runtime` in its own environment. The runtime downloads [Tencent HY-MT1.5-1.8B](https://huggingface.co/tencent/HY-MT1.5-1.8B) to the Hugging Face cache on first use. It loads on demand in a background thread, releases the model after the session, and sends no text to an external translation service. The first download can outlast a short recording. Missing weights or translation errors leave source captions available. The browser waits up to four seconds for pending bilingual results on stop.
+
+Each runtime process accepts one caption stream. The browser buffers up to 30 seconds during startup. If captions fail, recording continues. The runtime uses Silero VAD to finalize after 2.08 seconds of quiet or 28 seconds of continuous speech. It previews about every 800 ms and rechecks the language for each final segment, preferring Japanese on weak evidence. In automatic mode, across pauses of 1.28–2.08 seconds it can decode the two fragments separately while keeping the same subtitle until the language changes. Continuous mixed speech can still produce katakana for English words.
+
+Local recordings combine nearby fragments before translation when punctuation and timestamps indicate a continuation. These groups span up to 12 seconds. When proofreading is enabled, Qwen can suggest joining neighboring sentences into paragraphs up to 20 seconds long. Language changes, different speaker labels, questions and gaps over 1.2 seconds block paragraph joins. Speaker boundaries depend on successful diarization.
+
+Live captions, file transcription and review share a GPU queue. The worker releases recording models between stages. Review yields at a batch boundary when a live stream is waiting. Model reloads and a busy queue can delay startup. The runtime's private `GET /health` exposes `runtime.recordingStages` with active and latest stage durations and whole-device memory peaks by GPU index. Sampling uses `nvidia-smi` every 200 ms when available and can miss short spikes. See [GPU replay measurements](evaluation/live_asr/results.md).
+
 ## Engineering Notes
 
 How the system is kept honest about reliability and quality:
@@ -189,6 +217,8 @@ npm run dev:local-engine
 ```
 
 ## Docker Deployment
+
+For the existing two-host Portainer and CUDA installation, see the [split-host deployment and rollback guide](deploy/README.md). The commands below describe the separate single-host setup.
 
 The repository includes:
 

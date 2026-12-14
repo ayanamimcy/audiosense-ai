@@ -8,15 +8,18 @@ import struct
 import tempfile
 import threading
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import Request, FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from starlette.websockets import WebSocketState
 import uvicorn
 
+from .gpu_stages import RecordingStages
+from .backends import release_accelerator_memory
 from .catalog import get_backend_catalog
 from .cancellation import CancellationRegistry, TranscriptionCancelledError
 from .config import load_config
 from .live_engine import LiveModeConfig, LiveModeEngine, LiveModeState
 from .model_manager import ModelManager
+from .recording_review import ReviewRequest, batches, load_reviewer, review_batch
 from .schemas import HealthResponse, TranscriptionRequest, TranscriptionResponse
 
 logging.basicConfig(
@@ -27,6 +30,7 @@ logger = logging.getLogger(__name__)
 
 config = load_config()
 manager = ModelManager(config)
+stages = RecordingStages(config.device)
 app = FastAPI(title="AudioSense Local Audio Runtime")
 _active_live_session: LiveModeSession | None = None
 _session_lock = asyncio.Lock()
@@ -97,7 +101,7 @@ def on_startup() -> None:
 
 @app.get("/health", response_model=HealthResponse)
 def health() -> HealthResponse:
-    return HealthResponse(ok=True, runtime=manager.health())
+    return HealthResponse(ok=True, runtime={**manager.health(), "recordingStages": stages.status()})
 
 
 @app.get("/capabilities")
@@ -114,21 +118,9 @@ def capabilities() -> dict[str, object]:
 
 
 @app.post("/transcribe", response_model=TranscriptionResponse)
-def transcribe(payload: TranscriptionRequest) -> TranscriptionResponse:
-    return _run_transcription(
-        file_path=payload.file_path,
-        language=payload.language,
-        diarization=payload.diarization,
-        word_timestamps=payload.word_timestamps,
-        task=payload.task,
-        translation_target_language=payload.translation_target_language,
-        expected_speakers=payload.expected_speakers,
-        backend=payload.backend,
-        model_name=payload.model_name,
-        diarization_strategy=payload.diarization_strategy,
-        hf_token=payload.hf_token,
-        request_id=payload.request_id,
-    )
+async def transcribe(payload: TranscriptionRequest) -> TranscriptionResponse:
+    async with stages.lock:
+        return await asyncio.to_thread(_run_transcription, **payload.model_dump())
 
 
 @app.post("/transcriptions/{request_id}/cancel")
@@ -140,6 +132,7 @@ def cancel_transcription(request_id: str) -> dict[str, bool]:
 async def transcribe_file(
     file: UploadFile = File(...),
     language: str | None = Form(default=None),
+    bilingual_recording: bool = Form(default=False),
     diarization: bool = Form(default=False),
     word_timestamps: bool = Form(default=False),
     task: str = Form(default="transcribe"),
@@ -167,22 +160,27 @@ async def transcribe_file(
 
         _cancellations.raise_if_cancelled(event)
 
-        return await asyncio.to_thread(
-            _run_transcription,
-            file_path=temp_path,
-            language=(language or None),
-            diarization=diarization,
-            word_timestamps=word_timestamps,
-            task=task,
-            translation_target_language=(translation_target_language or None),
-            expected_speakers=expected_speakers,
-            backend=(backend or None),
-            model_name=(model_name or None),
-            diarization_strategy=(diarization_strategy or None),
-            hf_token=(hf_token or None),
-            request_id=request_id,
-            cancellation_event=event,
-        )
+        async with stages.run("transcription"):
+            try:
+                return await asyncio.to_thread(
+                    _run_transcription,
+                    file_path=temp_path,
+                    language="ja-en" if bilingual_recording and not language else (language or None),
+                    diarization=diarization,
+                    word_timestamps=word_timestamps,
+                    task=task,
+                    translation_target_language=(translation_target_language or None),
+                    expected_speakers=expected_speakers,
+                    backend=(backend or None),
+                    model_name=(model_name or None),
+                    diarization_strategy=(diarization_strategy or None),
+                    hf_token=(hf_token or None),
+                    request_id=request_id,
+                    cancellation_event=event,
+                )
+            finally:
+                if bilingual_recording:
+                    await asyncio.to_thread(manager.release_models)
     except TranscriptionCancelledError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     finally:
@@ -389,6 +387,137 @@ async def live_mode_endpoint(websocket: WebSocket) -> None:
         async with _session_lock:
             if _active_live_session is session:
                 _active_live_session = None
+
+
+_review_lock = asyncio.Lock()
+
+
+@app.post("/recordings/review")
+async def review_recording(payload: ReviewRequest, request: Request):
+    async with _review_lock:
+        pending = iter(batches(payload.segments))
+        reviewed = []
+        candidates = set(payload.join_candidates)
+        if not payload.proofread:
+            # Translation only: HY-MT scored higher than the reviewer on Japanese
+            # (evaluation/live_asr), so skip loading the reviewer entirely.
+            reviewed = [{"id": i, "text": text, "translation": None, "join": False, "proofread_ok": True,
+                         "ok": payload.target == "off" or bool(payload.languages)
+                         and payload.languages[i] == payload.target}
+                        for i, text in enumerate(payload.segments)]
+        while len(reviewed) < len(payload.segments):
+            async with stages.run("review"):
+                if await request.is_disconnected():
+                    raise HTTPException(status_code=409, detail="Review cancelled")
+                await asyncio.to_thread(manager.release_models)
+                model = await asyncio.to_thread(load_reviewer, config.device)
+                try:
+                    for start, end in pending:
+                        if await request.is_disconnected():
+                            raise HTTPException(status_code=409, detail="Review cancelled")
+                        reviewed.extend(await asyncio.to_thread(
+                            review_batch, model, payload.segments, start, end,
+                            payload.target, payload.languages, payload.proofread, candidates,
+                        ))
+                        # Give a new live stream the GPU at the next batch boundary.
+                        if _caption_lock.locked():
+                            break
+                finally:
+                    del model
+                    await asyncio.to_thread(release_accelerator_memory)
+        missing = [row for row in reviewed if payload.target != "off" and not row["translation"]
+                   and (not payload.languages or payload.languages[row["id"]] != payload.target)]
+        if missing:
+            from .caption_translation import CaptionTranslator
+            from .recording_review import usable_translation
+            # Load the specialist only after releasing the reviewer.
+            while missing:
+                async with stages.run("review"):
+                    await asyncio.to_thread(manager.release_models)
+                    translator = None
+                    try:
+                        translator = await asyncio.to_thread(CaptionTranslator, config.device)
+                        while missing:
+                            if await request.is_disconnected():
+                                raise HTTPException(status_code=409, detail="Review cancelled")
+                            row = missing.pop()
+                            try:
+                                value = await asyncio.to_thread(translator, row["text"], payload.target)
+                                if usable_translation(row["text"], value, payload.target):
+                                    row["translation"] = value
+                                    row["ok"] = row.get("proofread_ok", False)
+                            except ValueError:
+                                pass
+                            if _caption_lock.locked():
+                                break
+                    except (OSError, RuntimeError):
+                        # Keep successful rows even when optional weights are unavailable.
+                        break
+                    finally:
+                        del translator
+                        await asyncio.to_thread(release_accelerator_memory)
+        return {"segments": reviewed}
+
+
+_caption_lock = asyncio.Lock()
+
+
+@app.websocket("/ws/captions")
+async def captions_socket(websocket: WebSocket) -> None:
+    from .captions import Captions, StreamingVad, open_decoder
+    from .caption_translation import LANGUAGES, open_translation
+
+    translations = None
+    await websocket.accept()
+    language = websocket.query_params.get("language", "auto")
+    target = websocket.query_params.get("target", "off")
+    if language not in (*LANGUAGES, "auto") or target not in (*LANGUAGES, "off"):
+        await websocket.close(code=1008, reason="Unsupported language")
+        return
+    if _caption_lock.locked():
+        await websocket.close(code=1013, reason="Captions in use")
+        return
+    async with _caption_lock, stages.run("live"):
+        decoder = stream = None
+        try:
+            await asyncio.to_thread(manager.release_models)
+            decoder = await asyncio.to_thread(open_decoder, config, language)
+            stream = Captions(await asyncio.to_thread(StreamingVad), decoder)
+            if target not in ("off", language):
+                translations = open_translation(config.device, websocket.send_json, target)
+            await websocket.send_json({"type": "ready", "target": target if translations else None})
+            while True:
+                message = await asyncio.wait_for(websocket.receive(), timeout=30)
+                if message["type"] == "websocket.disconnect":
+                    return
+                stop = message.get("text") == "stop"
+                pcm = message.get("bytes", b"")
+                if not stop and (not pcm or len(pcm) > 32000 or len(pcm) % 2):
+                    await websocket.close(code=1003, reason="Expected mono 16 kHz PCM16")
+                    return
+                for event in await asyncio.to_thread(stream.feed, pcm, stop):
+                    await websocket.send_json(event)
+                    if translations:
+                        await translations.submit(event)
+                if stop:
+                    if translations:
+                        await translations.finish()
+                    await websocket.send_json({"type": "done"})
+                    await websocket.close()
+                    return
+        except WebSocketDisconnect:
+            return
+        except TimeoutError:
+            await websocket.close(code=1008, reason="Idle")
+        except Exception:
+            logger.exception("Caption session failed")
+            if websocket.application_state == WebSocketState.CONNECTED:
+                await websocket.close(code=1011)
+        finally:
+            if translations:
+                await translations.close()
+            del stream, decoder
+            await asyncio.to_thread(release_accelerator_memory)
 
 
 def main() -> None:

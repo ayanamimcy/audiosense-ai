@@ -1,0 +1,77 @@
+# Portainer reference for the app host. Keep the stack's existing secrets.
+name: audiosense-ai
+x-node: &node
+  NODE_ENV: production
+  PORT: "5090"
+  DB_TYPE: pg
+  DATABASE_URL: ${DATABASE_URL:?Provide the existing PostgreSQL connection}
+  DB_POOL_MIN: ${DB_POOL_MIN:-0}
+  DB_POOL_MAX: ${DB_POOL_MAX:-5}
+  SQLITE_FILENAME: /app/runtime-data/database.sqlite
+  AUTO_RUN_MIGRATIONS: "false"
+  TRUST_PROXY: ${TRUST_PROXY:-1}
+  CORS_ORIGIN: ${CORS_ORIGIN:?Keep the current HTTPS origins}
+  UPLOAD_DIR: /app/uploads
+  USER_SETTINGS_ENCRYPTION_KEY: ${USER_SETTINGS_ENCRYPTION_KEY:-}
+  ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-false}
+  TRANSCRIPTION_PROVIDER: local-python
+  LOCAL_AUDIO_ENGINE_ENABLED: "true"
+  LOCAL_AUDIO_ENGINE_AUTOSTART: "false"
+  LOCAL_AUDIO_ENGINE_URL: ${LOCAL_AUDIO_ENGINE_URL:?Set LOCAL_AUDIO_ENGINE_URL}
+  LOCAL_AUDIO_ENGINE_BACKEND: faster-whisper
+  LOCAL_AUDIO_ENGINE_MODEL: ${LOCAL_AUDIO_ENGINE_MODEL:-large-v2}
+  LOCAL_AUDIO_ENGINE_HF_TOKEN: ${LOCAL_AUDIO_ENGINE_HF_TOKEN:-}
+  LOCAL_AUDIO_ENGINE_REQUEST_TIMEOUT_MS: ${LOCAL_AUDIO_ENGINE_REQUEST_TIMEOUT_MS:-3600000}
+  AUTO_GENERATE_SUMMARY: ${AUTO_GENERATE_SUMMARY:-false}
+  LLM_API_BASE_URL: ${LLM_API_BASE_URL:-https://api.openai.com/v1}
+  LLM_API_KEY: ${LLM_API_KEY:-}
+  LLM_MODEL: ${LLM_MODEL:-gpt-4o-mini}
+  SUBTITLE_SPLIT_ENABLED: ${SUBTITLE_SPLIT_ENABLED:-false}
+  SUBTITLE_SPLIT_API_BASE_URL: ${SUBTITLE_SPLIT_API_BASE_URL:-}
+  SUBTITLE_SPLIT_API_KEY: ${SUBTITLE_SPLIT_API_KEY:-}
+  SUBTITLE_SPLIT_MODEL: ${SUBTITLE_SPLIT_MODEL:-}
+  SUBTITLE_SPLIT_REQUEST_TIMEOUT_MS: ${SUBTITLE_SPLIT_REQUEST_TIMEOUT_MS:-60000}
+  SUBTITLE_SPLIT_MAX_RETRIES: ${SUBTITLE_SPLIT_MAX_RETRIES:-2}
+  EMBEDDING_API_BASE_URL: ${EMBEDDING_API_BASE_URL:-https://api.openai.com/v1}
+  EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
+  EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-3-small}
+  EMBEDDING_DIMENSIONS: ${EMBEDDING_DIMENSIONS:-1536}
+
+x-common: &common
+  image: ${APP_IMAGE:-audiosense-app:as-20261213-r1}
+  pull_policy: never
+  init: true
+  restart: unless-stopped
+  networks: [default, postgres]
+  volumes:
+    - type: bind
+      source: ${APP_DATA_PATH:?Set APP_DATA_PATH}
+      target: /app/runtime-data
+      bind: {create_host_path: false}
+    - type: bind
+      source: ${APP_UPLOAD_PATH:?Set APP_UPLOAD_PATH}
+      target: /app/uploads
+      bind: {create_host_path: false}
+
+services:
+  app:
+    <<: *common
+    environment: *node
+    ports: ["5090:5090"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5090/api/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+  worker:
+    <<: *common
+    command: ["npm", "run", "worker"]
+    healthcheck:
+      disable: true
+    environment:
+      <<: *node
+      WORKER_IDLE_MS: ${WORKER_IDLE_MS:-3000}
+    depends_on:
+      app:
+        condition: service_healthy
+networks:
+  postgres:
+    external: true
+    name: ${PG_NETWORK:?Choose the existing PostgreSQL network}

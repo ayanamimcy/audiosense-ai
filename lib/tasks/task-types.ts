@@ -134,9 +134,14 @@ export function toTaskResponse(task: TaskRow) {
     language: task.language,
     provider: task.provider,
     durationSeconds: task.durationSeconds,
-    segments: segments.map(({ id, start, end, text, speaker }) => ({ id, start, end, text, speaker })),
+    segments: segments.map(({ id, start, end, text, speaker, originalText, translation, translationZh }) => ({
+      id, start, end, text, speaker, originalText, translation: translation ?? translationZh,
+    })),
     speakerCount: speakers.length,
     metadata: {
+      reviewStatus: metadata.reviewStatus,
+      translateTo: metadata.translateTo,
+      reviewRecording: metadata.reviewRecording,
       originalMimeType: metadata.originalMimeType,
       summaryGenerationStatus: metadata.summaryGenerationStatus,
       summaryGenerationError: metadata.summaryGenerationError,

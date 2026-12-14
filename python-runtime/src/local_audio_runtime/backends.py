@@ -181,6 +181,46 @@ class FasterWhisperBackend(BaseBackend):
     def supports_translation(self) -> bool:
         return True
 
+    def _bilingual(self, audio, beam_size, word_timestamps, cancellation_check):
+        from .audio_utils import float32_to_pcm16_bytes
+        from .captions import Captions, FRAME, StreamingVad, detect_language
+
+        segments, words = [], []
+        languages = set()
+
+        def decode(clip, final):
+            offset = (stream.elapsed * FRAME - len(clip)) / SAMPLE_RATE
+            clip = clip * min(64.0, 0.85 / max(0.001, float(np.max(np.abs(clip)))))
+            lang = detect_language(self._model, clip)
+            part = self.transcribe(
+                clip, audio_sample_rate=SAMPLE_RATE, language=lang, task="transcribe",
+                beam_size=beam_size, word_timestamps=word_timestamps, vad_filter=False,
+                translation_target_language=None, cancellation_check=cancellation_check,
+            )
+            for segment in part["segments"]:
+                if not segment["text"]:
+                    continue
+                languages.add(lang)
+                segment["language"] = lang
+                segment["id"] = str(len(segments) + 1)
+                for j, word in enumerate(segment["words"], 1):
+                    word["id"] = f"{segment['id']}-{j}"
+                for item in [segment, *segment["words"]]:
+                    for field in ("start", "end"):
+                        item[field] = round(min(len(audio)/SAMPLE_RATE, offset + item[field]), 3)
+                segments.append(segment)
+                words.extend(segment["words"])
+            return lang, part["text"]
+
+        stream = Captions(StreamingVad(), decode, previews=False)
+        for start in range(0, len(audio), SAMPLE_RATE):
+            if cancellation_check:
+                cancellation_check()
+            stream.feed(float32_to_pcm16_bytes(audio[start:start + SAMPLE_RATE]))
+        stream.feed(b"", stop=True)
+        return {"segments": segments, "words": words, "language": next(iter(languages)) if len(languages) == 1 else None,
+                "text": " ".join(s["text"] for s in segments)}
+
     def transcribe(
         self,
         audio: np.ndarray,
@@ -206,6 +246,13 @@ class FasterWhisperBackend(BaseBackend):
 
         if cancellation_check is not None:
             cancellation_check()
+
+        if language == "ja-en" and task == "transcribe":
+            result = self._bilingual(audio, beam_size, word_timestamps, cancellation_check)
+            if result["segments"]:
+                return result
+            # Quiet recordings can evade the VAD. Fall back to the full audio.
+            language = None
 
         segments_iter, info = self._model.transcribe(
             audio,

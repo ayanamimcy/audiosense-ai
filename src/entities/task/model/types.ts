@@ -1,6 +1,8 @@
 export type TaskStatus = 'pending' | 'processing' | 'blocked' | 'completed' | 'failed' | 'cancelled';
 
 export interface TranscriptSegment {
+  originalText?: string;
+  translation?: string;
   id: string;
   start: number;
   end: number;

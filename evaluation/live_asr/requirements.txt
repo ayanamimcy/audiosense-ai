@@ -1,0 +1,14 @@
+# Python 3.12, Linux x86_64. Install CUDA PyTorch first (see README).
+transformers==5.27.1
+accelerate==1.16.0
+faster-whisper==1.2.1
+ctranslate2==4.9.3
+nvidia-ml-py==13.620.70
+nvidia-cudnn-cu12==9.29.0.40
+numpy==2.5.5
+scipy==1.18.1
+librosa==1.0.1
+soundfile==0.14.0
+pyarrow==26.0.1
+websockets==17.4
+sacrebleu==2.6.0

@@ -4,6 +4,7 @@ import {
   labelTranscriptWithSpeakers,
   type DiarizationSegment,
 } from './speaker-merge.js';
+import { groupRecording } from './recording-segments.js';
 import { splitLongSegments } from './subtitle-split-pipeline.js';
 import type { LlmSplitConfig } from './subtitle-split-llm-types.js';
 import type {
@@ -104,6 +105,7 @@ function normalizeSegment(record: Record<string, unknown>, index: number) {
     end,
     text,
     speaker,
+    ...(readString(record.language) ? { language: readString(record.language) } : {}),
     words: words.length > 0 ? words : undefined,
   } satisfies TranscriptSegment;
 }
@@ -187,7 +189,7 @@ function findNestedRecord(payload: Record<string, unknown>) {
   return payload;
 }
 
-function summarizeSpeakers(segments: TranscriptSegment[], words: TranscriptWord[]) {
+export function summarizeSpeakers(segments: TranscriptSegment[], words: TranscriptWord[]) {
   const speakerMap = new Map<string, SpeakerSummary>();
 
   for (const segment of segments) {
@@ -336,9 +338,13 @@ export async function buildTranscriptionResult(input: {
     warnings.push(`Provider ${input.providerName} returned transcript without speaker labels.`);
   }
 
-  const splitResult = await splitLongSegments(segments, input.llmConfig);
-  segments = splitResult.segments;
-  warnings.push(...splitResult.warnings);
+  if (input.request.bilingualRecording && input.providerName === 'local-python') {
+    segments = groupRecording(segments, input.request.language);
+  } else {
+    const splitResult = await splitLongSegments(segments, input.llmConfig);
+    segments = splitResult.segments;
+    warnings.push(...splitResult.warnings);
+  }
 
   const speakers = summarizeSpeakers(segments, words);
 

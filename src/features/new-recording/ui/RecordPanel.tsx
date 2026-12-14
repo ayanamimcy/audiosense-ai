@@ -6,8 +6,13 @@ import { cn } from '@/shared/lib/cn';
 import { useAppDataContext } from '@/app/providers/app-data-context';
 import { RECORDING_NAVIGATION_EVENT, useRecordingDraft } from '@/features/recording-draft/model/recording-draft-context';
 import { buildUploadMetadata, type RecordingOptionsValue } from './RecordingOptions';
+import { CaptionReader } from './CaptionReader';
+import { useAuthContext } from '@/features/auth';
+import { monitorRecording, type CaptureState } from './recordingSession';
+import { listBackups, recoverBackup, recordingFile, removeBackup, saveChunk, type Backup, type RecordingFile } from './recordingBackup';
+import { useLiveCaptions } from './useLiveCaptions';
 
-export type RecordPanelBusyState = 'recording' | 'uploading' | null;
+export type RecordPanelBusyState = 'recording' | 'captions' | 'uploading' | null;
 
 function formatFileSize(bytes: number) {
   if (bytes < 1024 * 1024) {
@@ -25,23 +30,37 @@ export function RecordPanel({
   onBusyChange: (state: RecordPanelBusyState) => void;
   onUploadSuccess: (taskId?: string) => void | Promise<void>;
 }) {
-  const { userSettings } = useAppDataContext();
+  const { userSettings, currentWorkspaceId } = useAppDataContext();
+  const { currentUser } = useAuthContext();
+  const owner = JSON.stringify([currentUser.id, currentWorkspaceId]);
+  const [backups, setBackups] = useState<Backup[]>([]);
+  const [backupEnabled, setBackupEnabled] = useState(false);
+  const [backupFailed, setBackupFailed] = useState(false);
+  const [capture, setCapture] = useState<CaptureState>({ screen: 'requesting', interrupted: false, gap: false });
+  const session = useRef<ReturnType<typeof monitorRecording> | null>(null);
+  const activeBackup = useRef<string | null>(null);
+  const userStopped = useRef(false);
+  const starting = useRef(false);
+  const mounted = useRef(false);
   const { pendingRecording, setPendingRecording } = useRecordingDraft();
   const [isRecording, setIsRecording] = useState(false);
+  const [finishing, setFinishing] = useState(false);
+  const [showCaptions, setShowCaptions] = useState(true);
+  const captions = useLiveCaptions(options.language, options.translateTo);
   const [isUploading, setIsUploading] = useState(false);
   const [recordingTime, setRecordingTime] = useState(0);
   const [recordingUrl, setRecordingUrl] = useState('');
   const [uploadError, setUploadError] = useState('');
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
-  const timerRef = useRef<number | null>(null);
+
   const discardRecordingRef = useRef(false);
   const uploadAttemptRef = useRef(0);
   const uploadAbortControllerRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    onBusyChange(isRecording ? 'recording' : isUploading ? 'uploading' : null);
-  }, [isRecording, isUploading, onBusyChange]);
+    onBusyChange(isRecording ? (showCaptions ? 'captions' : 'recording') : isUploading ? 'uploading' : null);
+  }, [isRecording, isUploading, showCaptions, onBusyChange]);
 
   useEffect(() => {
     if (!pendingRecording) {
@@ -54,17 +73,27 @@ export function RecordPanel({
     return () => URL.revokeObjectURL(url);
   }, [pendingRecording]);
 
-  const clearRecordingTimer = () => {
-    if (timerRef.current !== null) {
-      window.clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
-  };
+  useEffect(() => {
+    if (!currentWorkspaceId || isRecording || pendingRecording) return;
+    let cancelled = false;
+    setBackups([]);
+    void listBackups(owner).then(items => {
+      if (!cancelled) setBackups(items);
+    }).catch(() => { if (!cancelled) setBackupFailed(true); });
+    return () => { cancelled = true; };
+  }, [owner, currentWorkspaceId, isRecording, pendingRecording]);
 
-  const uploadRecording = async (file: File, signal: AbortSignal) => {
+  function forget(id?: string) {
+    if (!id) return;
+    void removeBackup(id).catch(() => window.alert('Could not remove the local backup. Check this device before sharing it.'));
+  }
+
+  const uploadRecording = async (file: RecordingFile, signal: AbortSignal) => {
     const formData = new FormData();
     formData.append('audio', file);
-    for (const [key, value] of Object.entries(buildUploadMetadata(options, userSettings, 'record'))) {
+    const metadata = file.recordingMetadata
+      ?? buildUploadMetadata(options, userSettings, 'record');
+    for (const [key, value] of Object.entries(metadata)) {
       formData.append(key, value);
     }
 
@@ -110,6 +139,7 @@ export function RecordPanel({
 
     if (attempt !== uploadAttemptRef.current) return;
     uploadAbortControllerRef.current = null;
+    forget((file as RecordingFile).backupId);
     setPendingRecording(null);
     setUploadError('');
     setIsUploading(false);
@@ -122,10 +152,6 @@ export function RecordPanel({
       window.alert('Recording uploaded successfully, but the task list could not be refreshed. Please refresh the page.');
     }
   }, [onUploadSuccess, options, userSettings]);
-  // MediaRecorder.onstop is bound when recording starts; read the latest options through a ref
-  // so notebook/tags/language changed during the recording are used for the upload.
-  const queueRecordingRef = useRef(queueRecording);
-  queueRecordingRef.current = queueRecording;
 
   const discardPendingRecording = useCallback(() => {
     discardRecordingRef.current = true;
@@ -133,11 +159,12 @@ export function RecordPanel({
     uploadAbortControllerRef.current?.abort();
     uploadAbortControllerRef.current = null;
     chunksRef.current = [];
+    forget((pendingRecording as RecordingFile | null)?.backupId);
     setPendingRecording(null);
     setUploadError('');
     setIsUploading(false);
     setRecordingTime(0);
-  }, [setPendingRecording]);
+  }, [pendingRecording, setPendingRecording]);
 
   const startRecording = async () => {
     if (pendingRecording || isUploading) {
@@ -145,6 +172,9 @@ export function RecordPanel({
       return;
     }
 
+    if (starting.current || isRecording) return;
+    starting.current = true;
+    let input: MediaStream | undefined;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
@@ -156,6 +186,11 @@ export function RecordPanel({
         },
       });
 
+      input = stream;
+      if (!mounted.current) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
       let mimeType = 'audio/webm;codecs=opus';
       if (!MediaRecorder.isTypeSupported(mimeType)) {
         mimeType = 'audio/webm';
@@ -169,19 +204,50 @@ export function RecordPanel({
         audioBitsPerSecond: 128000,
       });
 
+      const info: Backup = {
+        id: crypto.randomUUID(), owner, created: Date.now(), type: mimeType,
+        metadata: buildUploadMetadata(options, userSettings, 'record'),
+      };
+      const backup = backupEnabled && !!currentWorkspaceId;
+      let writing = backup;
+      activeBackup.current = backup ? info.id : null;
+      userStopped.current = false;
+      setBackupFailed(false);
       mediaRecorderRef.current = mediaRecorder;
       discardRecordingRef.current = false;
       chunksRef.current = [];
 
       mediaRecorder.ondataavailable = (event) => {
-        if (event.data && event.data.size > 0) {
-          chunksRef.current.push(event.data);
+        if (!discardRecordingRef.current && event.data?.size) {
+          const index = chunksRef.current.push(event.data) - 1;
+          if (writing) {
+            void saveChunk(info, index, event.data).catch(() => {
+              if (!writing) return;
+              writing = false;
+              setBackupFailed(true);
+              forget(info.id);
+            });
+          }
         }
       };
 
+      mediaRecorder.onerror = () => {
+        userStopped.current = false;
+        if (mediaRecorder.state !== 'inactive') mediaRecorder.stop();
+      };
       mediaRecorder.onstop = async () => {
+        session.current?.close();
+        session.current = null;
+        const finishingCaptions = !discardRecordingRef.current && userStopped.current && showCaptions;
+        if (!finishingCaptions) captions.dispose();
+        const drained = finishingCaptions ? captions.stop() : undefined;
         stream.getTracks().forEach((track) => track.stop());
-        clearRecordingTimer();
+
+        if (drained) {
+          setFinishing(true);
+          await drained;
+          setFinishing(false);
+        }
         setIsRecording(false);
         if (discardRecordingRef.current) {
           discardRecordingRef.current = false;
@@ -189,26 +255,25 @@ export function RecordPanel({
           return;
         }
         if (chunksRef.current.length === 0) {
+          window.alert('The microphone stopped before any audio was available. Please start a new recording.');
           setIsUploading(false);
           return;
         }
 
-        const blob = new Blob(chunksRef.current, { type: mimeType });
-        const ext = mimeType.includes('mp4') ? 'm4a' : 'webm';
-        const file = new File([blob], `recording-${Date.now()}.${ext}`, { type: mimeType });
+        const file = recordingFile(info, chunksRef.current, !userStopped.current, writing);
         chunksRef.current = [];
         setPendingRecording(file);
-        void queueRecordingRef.current(file);
+        if (userStopped.current) void queueRecording(file);
       };
 
       mediaRecorder.start(1000);
+      session.current = monitorRecording(mediaRecorder, setCapture, setRecordingTime);
+      if (showCaptions) captions.start(stream);
       setIsRecording(true);
       setRecordingTime(0);
-      clearRecordingTimer();
-      timerRef.current = window.setInterval(() => {
-        setRecordingTime((prev) => prev + 1);
-      }, 1000);
     } catch (error: unknown) {
+      session.current?.close();
+      input?.getTracks().forEach(track => track.stop());
       console.error('Error accessing microphone:', error);
       const err = error instanceof Error ? error : null;
       if (err && (err.name === 'NotAllowedError' || err.message?.includes('Permission'))) {
@@ -216,13 +281,15 @@ export function RecordPanel({
       } else {
         alert(err?.message || 'Could not access microphone.');
       }
+    } finally {
+      starting.current = false;
     }
   };
 
   const stopRecording = () => {
     if (mediaRecorderRef.current && isRecording && mediaRecorderRef.current.state !== 'inactive') {
+      userStopped.current = true;
       mediaRecorderRef.current.stop();
-      clearRecordingTimer();
     }
   };
 
@@ -250,6 +317,7 @@ export function RecordPanel({
         discardRecordingRef.current = true;
         mediaRecorderRef.current.stop();
       }
+      forget(activeBackup.current ?? undefined);
       discardPendingRecording();
     };
 
@@ -262,8 +330,10 @@ export function RecordPanel({
   }, [discardPendingRecording, isRecording]);
 
   useEffect(() => {
+    mounted.current = true;
     return () => {
-      clearRecordingTimer();
+      mounted.current = false;
+      session.current?.close();
       uploadAttemptRef.current += 1;
       uploadAbortControllerRef.current?.abort();
       discardRecordingRef.current = true;
@@ -291,7 +361,9 @@ export function RecordPanel({
             ? 'Uploading recording — keep this window open.'
             : uploadError
               ? `Upload failed: ${uploadError}`
-              : 'Recording is ready to upload.'}
+              : (pendingRecording as RecordingFile).interrupted
+                ? 'This recording may be incomplete. Play it back before uploading.'
+                : 'Recording is ready to upload.'}
         </p>
         {!isUploading && uploadError ? (
           <p className="mt-1 text-xs text-stone-500">
@@ -307,7 +379,7 @@ export function RecordPanel({
               className="inline-flex h-9 items-center gap-2 rounded-lg bg-stone-900 px-4 text-sm font-medium text-white hover:bg-stone-800"
             >
               <RefreshCw className="h-4 w-4" />
-              Retry upload
+              {uploadError ? 'Retry upload' : 'Upload recording'}
             </button>
           ) : null}
           <a
@@ -333,26 +405,76 @@ export function RecordPanel({
     );
   }
 
+  const protection = isRecording && !finishing && (
+    <div className="px-3 py-1 text-center text-xs leading-5 text-stone-600" role="status">
+      {capture.interrupted ? (
+        <strong className="text-amber-800">Microphone interrupted. Keep the app open or stop to save.</strong>
+      ) : capture.screen === 'awake' ? 'Screen kept awake · Keep this app open'
+        : capture.screen === 'requesting' ? 'Requesting screen wake lock…'
+          : 'Keep this screen on. Locking may interrupt recording.'}
+      {(capture.interrupted || capture.screen === 'unavailable') && (
+        <button type="button" className="ml-2 p-1 font-medium underline" onClick={() => session.current?.retry()}>Retry</button>
+      )}
+      {capture.gap && !capture.interrupted && <p className="text-amber-800">Microphone resumed. Some audio may be missing.</p>}
+      {backupFailed && <p className="text-amber-800">Local backup failed. Keep this page open.</p>}
+    </div>
+  );
+
+  if (showCaptions && isRecording) {
+    return (
+      <CaptionReader protection={protection} interrupted={capture.interrupted} {...captions} elapsed={recordingTime} finishing={finishing} onStop={stopRecording} />
+    );
+  }
+
   return (
-    <div className="flex flex-col items-center rounded-xl border border-stone-200 px-4 py-7">
+    <div className="flex flex-col items-center rounded-xl border border-stone-200 px-4 py-4">
       <div className="flex items-center gap-2.5">
-        {isRecording ? <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-red-600" aria-hidden="true" /> : null}
+        {isRecording ? <span className={cn("h-2.5 w-2.5 rounded-full", capture.interrupted ? "bg-amber-500" : "animate-pulse bg-red-600")} aria-hidden="true" /> : null}
         <span className="text-4xl font-light tabular-nums tracking-wide text-stone-900">{formatTime(recordingTime)}</span>
       </div>
       <button
         type="button"
         onClick={isRecording ? stopRecording : () => void startRecording()}
+        disabled={finishing}
         aria-label={isRecording ? 'Stop recording' : 'Start recording'}
         className={cn(
-          'mt-6 flex h-16 w-16 items-center justify-center rounded-full text-white shadow-lg transition-transform hover:scale-105 active:scale-95',
+          'mt-3 flex h-14 w-14 items-center justify-center rounded-full text-white shadow-lg transition-transform hover:scale-105 active:scale-95',
           isRecording ? 'bg-red-600 shadow-red-600/25' : 'bg-stone-900 shadow-stone-900/20',
         )}
       >
         {isRecording ? <Square className="h-6 w-6 fill-current" /> : <Mic className="h-6 w-6" />}
       </button>
       <p className="mt-3 text-sm text-stone-600">
-        {isRecording ? 'Recording — press stop to transcribe' : 'Press to start recording'}
+        {finishing ? 'Preparing upload…' : isRecording ? 'Recording — press stop to transcribe' : 'Press to start recording'}
       </p>
+      {protection}
+      {!isRecording && (
+        <label className="mt-2 flex items-center gap-2 text-sm text-stone-700">
+          <input type="checkbox" checked={showCaptions} onChange={e => setShowCaptions(e.target.checked)} />
+          Live captions
+        </label>
+      )}
+      {!isRecording && currentWorkspaceId && (
+        <>
+          <label className="mt-2 flex items-center gap-2 text-sm text-stone-700">
+            <input type="checkbox" checked={backupEnabled} onChange={e => setBackupEnabled(e.target.checked)} />
+            Back up audio on this device
+          </label>
+          {backupEnabled && <p className="mt-1 text-center text-xs text-stone-600">Kept until upload or discard. Reopen Record to recover after an interruption.</p>}
+          {backups.filter(item => item.owner === owner).map(item => (
+            <button type="button" key={item.id} className="mt-2 text-sm font-medium text-teal-800 underline"
+              onClick={async () => {
+                try {
+                  setPendingRecording(await recoverBackup(item));
+                } catch {
+                  window.alert('Could not read this backup. Reopen Record to try again.');
+                }
+              }}>
+              Recover recording · {new Date(item.created).toLocaleString()}
+            </button>
+          ))}
+        </>
+      )}
     </div>
   );
 }

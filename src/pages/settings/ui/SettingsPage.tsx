@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { Check, LogOut, RefreshCw } from 'lucide-react';
 import { apiJson } from '@/shared/api/base';
 import { cn } from '@/shared/lib/cn';
-import { LANGUAGE_OPTIONS } from '@/shared/lib/constants';
+import { LANGUAGE_OPTIONS, TRANSLATION_OPTIONS } from '@/shared/lib/constants';
 import {
   Field,
   SectionHeading,
@@ -327,7 +327,16 @@ export function SettingsPage({
             ))}
           </select>
         </Field>
+        <Field label="Translate to">
+          <select value={current.translateTo ?? 'zh'} className={inputClassName}
+            onChange={event => updateDraft(value => ({ ...value, translateTo: event.target.value }))}>
+            {TRANSLATION_OPTIONS.map(option => (
+              <option key={option.value} value={option.value}>{option.label}</option>
+            ))}
+          </select>
+        </Field>
       </div>
+      <p className="mt-2 text-xs text-stone-500">For recordings, Auto Detect switches between Japanese and English. Chinese uses Simplified Chinese.</p>
 
       <SubHeading>After transcription</SubHeading>
       <div>

@@ -29,16 +29,20 @@ export function NewRecordingDialog({
 }) {
   const { userSettings } = useAppDataContext();
   const [mode, setMode] = useState<NewRecordingMode>(initialMode);
-  const [options, setOptions] = useState<RecordingOptionsValue>({
+  const [overrides, setOptions] = useState<RecordingOptionsValue | null>(null);
+  const options = overrides ?? {
     notebookId: initialNotebookId,
     tags: '',
     provider: '',
     language: userSettings?.parseLanguage || 'auto',
-  });
+    translateTo: userSettings?.translateTo ?? 'zh',
+    review: false,
+  };
   const [recordState, setRecordState] = useState<RecordPanelBusyState>(null);
   const [uploadQueue, setUploadQueue] = useState({ readyCount: 0, isUploading: false });
   const uploadPanelRef = useRef<UploadPanelHandle>(null);
 
+  const live = recordState === 'captions';
   const isUploading = recordState === 'uploading' || uploadQueue.isUploading;
   const isBusy = recordState !== null || uploadQueue.isUploading;
 
@@ -47,7 +51,7 @@ export function NewRecordingDialog({
       window.alert('An upload is in progress. Keep this window open until it finishes.');
       return;
     }
-    if (recordState === 'recording') {
+    if (recordState === 'recording' || recordState === 'captions') {
       // RecordPanel listens for this event, confirms with the user and discards the take.
       const allowed = window.dispatchEvent(new CustomEvent(RECORDING_NAVIGATION_EVENT, {
         cancelable: true,
@@ -98,8 +102,8 @@ export function NewRecordingDialog({
   );
 
   return (
-    <Dialog title="New recording" onClose={handleClose} footer={footer}>
-      <div role="tablist" className="mb-4 grid grid-cols-2 gap-1 rounded-xl bg-stone-100 p-1">
+    <Dialog title={live ? 'Live captions' : 'New recording'} fullscreen={live} onClose={handleClose} footer={live ? null : footer}>
+      {!live && <div role="tablist" className="mb-4 grid grid-cols-2 gap-1 rounded-xl bg-stone-100 p-1">
         {MODES.map((item) => (
           <button
             key={item.id}
@@ -116,7 +120,7 @@ export function NewRecordingDialog({
             {item.label}
           </button>
         ))}
-      </div>
+      </div>}
 
       {mode === 'record' ? (
         <RecordPanel options={options} onBusyChange={setRecordState} onUploadSuccess={onSuccess} />
@@ -129,7 +133,7 @@ export function NewRecordingDialog({
         />
       )}
 
-      <RecordingOptions value={options} onChange={setOptions} disabled={isUploading} />
+      {!live && <RecordingOptions value={options} onChange={setOptions} recording={mode === 'record'} disabled={isBusy} />}
     </Dialog>
   );
 }

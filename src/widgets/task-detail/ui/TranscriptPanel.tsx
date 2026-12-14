@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Search, X } from 'lucide-react';
+import { languageLabel, translationTarget } from '@/shared/lib/constants';
 import { cn } from '@/shared/lib/cn';
 import { formatTime } from '@/shared/lib/format';
 import { MarkdownContent } from '@/shared/ui/MarkdownContent';
@@ -46,11 +47,15 @@ export function TranscriptPanel({
     return map;
   }, [task.segments]);
 
+  const target = translationTarget(task.metadata?.translateTo);
+  const proofread = task.metadata?.reviewRecording !== false;
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const visibleSegments = normalizedQuery
     ? task.segments.filter(
         (segment) =>
           segment.text.toLowerCase().includes(normalizedQuery) ||
+          segment.translation?.toLowerCase().includes(normalizedQuery) ||
+          segment.originalText?.toLowerCase().includes(normalizedQuery) ||
           segment.speaker?.toLowerCase().includes(normalizedQuery),
       )
     : task.segments;
@@ -66,6 +71,16 @@ export function TranscriptPanel({
 
   return (
     <div className="flex flex-col gap-3">
+      {task.metadata?.reviewStatus === 'completed' && (
+        <p className="text-xs text-teal-800">{proofread ? 'AI-reviewed transcript' : 'Transcript'}
+          {target !== 'off' && task.segments.some(segment => segment.translation) && ` · ${languageLabel(target)}`}</p>
+      )}
+      {task.metadata?.reviewStatus === 'unavailable' && (
+        <p role="status" className="text-sm text-amber-800">Post-processing unavailable. Showing the original transcription.</p>
+      )}
+      {task.metadata?.reviewStatus === 'partial' && (
+        <p role="status" className="text-sm text-amber-800">Some passages could not be processed. Their original text is shown.</p>
+      )}
       <label className="relative block">
         <span className="sr-only">Search transcript</span>
         <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-stone-400" />
@@ -119,6 +134,16 @@ export function TranscriptPanel({
               <span className="mt-0.5 block text-[15px] leading-relaxed text-stone-900">
                 {normalizedQuery ? highlightText(segment.text, normalizedQuery) : segment.text}
               </span>
+              {segment.translation && (
+                <span lang={target === 'zh' ? 'zh-Hans' : target} className="mt-1 block text-[15px] leading-relaxed text-teal-900">
+                  {highlightText(segment.translation, normalizedQuery)}
+                </span>
+              )}
+              {segment.originalText && (
+                <span className="mt-1 block text-xs text-stone-500">
+                  Before review · {highlightText(segment.originalText, normalizedQuery)}
+                </span>
+              )}
             </span>
           </button>
         ))}

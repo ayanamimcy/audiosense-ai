@@ -1,5 +1,6 @@
 import { v4 as uuidv4 } from 'uuid';
 import { insertTaskRow } from '../../database/repositories/tasks-repository.js';
+import { translationTarget } from '../shared/languages.js';
 import config from '../config.js';
 import { repairPossiblyMojibakeText } from '../shared/text-encoding.js';
 import { enqueueTaskJob } from './task-queue.js';
@@ -28,6 +29,8 @@ export interface UploadTaskInput {
     tags?: unknown;
     language?: string;
     sourceType?: string;
+    reviewRecording?: string;
+    translateTo?: string;
     eventDate?: string;
   };
 }
@@ -64,6 +67,8 @@ export async function createUploadTask(input: UploadTaskInput) {
 
   await validateNotebookForWorkspace(userId, currentWorkspaceId, notebookId);
 
+  const recording = body.sourceType === 'record' && !translationEnabled;
+  const reviewRecording = recording && body.reviewRecording === 'true';
   const task: TaskRow = {
     id: taskId,
     userId,
@@ -79,6 +84,10 @@ export async function createUploadTask(input: UploadTaskInput) {
     sourceType: body.sourceType || 'upload',
     eventDate: body.eventDate ? Number(body.eventDate) : now,
     metadata: JSON.stringify({
+      reviewRecording,
+      ...(recording && (body.translateTo !== undefined || reviewRecording) ? {
+        translateTo: translationTarget(body.translateTo, reviewRecording ? 'zh' : 'off'),
+      } : {}),
       diarization: diarizationEnabled,
       wordTimestamps: wordTimestampsEnabled,
       translationEnabled,

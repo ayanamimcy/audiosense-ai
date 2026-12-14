@@ -35,6 +35,7 @@ export function formatTranscriptMarkdown(result: TranscriptionResult) {
     for (const segment of result.segments) {
       const speaker = segment.speaker ? `**${segment.speaker}** ` : '';
       sections.push(`- [${formatTime(segment.start)} - ${formatTime(segment.end)}] ${speaker}${segment.text}`);
+      if (segment.translation) sections.push(`  - ${segment.translation}`);
     }
   } else if (result.text) {
     sections.push('', result.text);
