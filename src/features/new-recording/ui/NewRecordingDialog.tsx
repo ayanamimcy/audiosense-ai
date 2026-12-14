@@ -36,7 +36,7 @@ export function NewRecordingDialog({
     provider: '',
     language: userSettings?.parseLanguage || 'auto',
     translateTo: userSettings?.translateTo ?? 'zh',
-    review: true,
+    review: false,
   };
   const [recordState, setRecordState] = useState<RecordPanelBusyState>(null);
   const [uploadQueue, setUploadQueue] = useState({ readyCount: 0, isUploading: false });

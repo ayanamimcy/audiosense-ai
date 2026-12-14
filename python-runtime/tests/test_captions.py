@@ -2,7 +2,12 @@ import unittest
 
 import numpy as np
 
-from local_audio_runtime.captions import Captions, END_FRAMES, FRAME, MAX_FRAMES, choose_language
+from unittest import mock
+
+from local_audio_runtime import captions
+from local_audio_runtime.captions import (
+    Captions, END_FRAMES, FRAME, MAX_FRAMES, SWITCH_PAUSE, choose_language, open_decoder,
+)
 
 
 def pcm(values):
@@ -45,8 +50,8 @@ class CaptionTests(unittest.TestCase):
         events = self.stream.feed(pcm([6000]*36 + [0]*19 + [6000]*32 + [0]*END_FRAMES))
         self.assertEqual([e["language"] for e in events if e["type"] == "final"], ["ja"])
         self.assertGreaterEqual(sum(e["type"] == "partial" for e in events), 2)
-        self.assertEqual(events[-1]["text"], "final")
-        events = self.stream.feed(pcm([6000]*36 + [0]*40 + [-6000]*32), True)
+        self.assertEqual(events[-1]["text"], "finalfinal")
+        events = self.stream.feed(pcm([6000]*36 + [0]*SWITCH_PAUSE + [-6000]*32), True)
         self.assertEqual([(e["id"], e["language"]) for e in events], [(1, "ja"), (2, "en")])
         self.assertEqual(events[1]["endMs"] - events[0]["endMs"], 32*32)
 
@@ -55,3 +60,28 @@ class CaptionTests(unittest.TestCase):
         events = self.stream.feed(pcm([6000]*75 + [0]*(END_FRAMES-1)))
         self.assertEqual([e["endMs"] for e in events], [800, 1600, 2400])
         self.assertEqual(self.stream.feed(pcm([0]))[0]["type"], "final")
+
+    def test_fixed_language_keeps_one_caption_across_pauses(self):
+        decode = lambda audio, final: ("ja", "final" if final else "draft")
+        decode = mock.Mock(side_effect=decode, language="ja")
+        stream = Captions(lambda frame: float(abs(frame[0]) > 0.1), decode)
+        events = stream.feed(pcm([6000]*36 + [0]*SWITCH_PAUSE + [6000]*32 + [0]*END_FRAMES))
+        self.assertEqual([(e["id"], e["text"]) for e in events if e["type"] == "final"], [(0, "final")])
+
+
+class DecoderChoiceTests(unittest.TestCase):
+    config = mock.Mock(device="cuda")
+
+    def test_japanese_uses_haas_and_other_languages_use_turbo(self):
+        with mock.patch.object(captions, "HaasDecoder") as haas, \
+                mock.patch.object(captions, "TurboDecoder") as turbo:
+            self.assertIs(open_decoder(self.config, "ja"), haas.return_value)
+            for language in ("auto", "en"):
+                self.assertIs(open_decoder(self.config, language), turbo.return_value)
+                turbo.assert_called_with(self.config, language)
+
+    def test_japanese_falls_back_to_turbo_without_haas(self):
+        with mock.patch.object(captions, "HaasDecoder", side_effect=ImportError("haas_asr")), \
+                mock.patch.object(captions, "TurboDecoder") as turbo, self.assertLogs(captions.logger):
+            self.assertIs(open_decoder(self.config, "ja"), turbo.return_value)
+            turbo.assert_called_with(self.config, "ja")

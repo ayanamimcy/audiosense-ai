@@ -398,6 +398,13 @@ async def review_recording(payload: ReviewRequest, request: Request):
         pending = iter(batches(payload.segments))
         reviewed = []
         candidates = set(payload.join_candidates)
+        if not payload.proofread:
+            # Translation only: HY-MT scored higher than the reviewer on Japanese
+            # (evaluation/live_asr), so skip loading the reviewer entirely.
+            reviewed = [{"id": i, "text": text, "translation": None, "join": False, "proofread_ok": True,
+                         "ok": payload.target == "off" or bool(payload.languages)
+                         and payload.languages[i] == payload.target}
+                        for i, text in enumerate(payload.segments)]
         while len(reviewed) < len(payload.segments):
             async with stages.run("review"):
                 if await request.is_disconnected():
@@ -457,7 +464,7 @@ _caption_lock = asyncio.Lock()
 
 @app.websocket("/ws/captions")
 async def captions_socket(websocket: WebSocket) -> None:
-    from .captions import Captions, StreamingVad, TurboDecoder
+    from .captions import Captions, StreamingVad, open_decoder
     from .caption_translation import LANGUAGES, open_translation
 
     translations = None
@@ -474,7 +481,7 @@ async def captions_socket(websocket: WebSocket) -> None:
         decoder = stream = None
         try:
             await asyncio.to_thread(manager.release_models)
-            decoder = await asyncio.to_thread(TurboDecoder, config, language)
+            decoder = await asyncio.to_thread(open_decoder, config, language)
             stream = Captions(await asyncio.to_thread(StreamingVad), decoder)
             if target not in ("off", language):
                 translations = open_translation(config.device, websocket.send_json, target)

@@ -86,7 +86,7 @@ export class LocalPythonProvider extends BaseTranscriptionProvider {
     );
     formData.append('diarization_strategy', readString(this.config.diarizationStrategy) || '');
     formData.append('backend', input.bilingualRecording ? 'faster-whisper' : readString(this.config.backendId) || '');
-    formData.append('model_name', input.bilingualRecording ? (process.env.LOCAL_AUDIO_RECORDING_MODEL || 'large-v3-turbo') : readString(this.config.modelName) || '');
+    formData.append('model_name', input.bilingualRecording ? (process.env.LOCAL_AUDIO_RECORDING_MODEL || 'large-v3') : readString(this.config.modelName) || '');
     formData.append('hf_token', readString(this.config.hfToken) || '');
     formData.append('request_id', input.requestId || '');
 

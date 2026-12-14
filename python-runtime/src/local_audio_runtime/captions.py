@@ -1,15 +1,23 @@
 """Japanese-first bilingual captions. One session owns its VAD and audio state."""
 from collections import deque
+import logging
+import os
 
 import numpy as np
 
 from .config import RuntimeConfig
 
+logger = logging.getLogger(__name__)
+
 RATE = 16000
 FRAME = 512  # 32 ms at 16 kHz
 END_FRAMES = 65  # 2080 ms
 MAX_FRAMES = 875  # 28 seconds
-SWITCH_PAUSE = 40  # check for language changes across shorter pauses
+# Auto mode only: re-check the language across pauses of 448 ms or more. Longer
+# values merge a Japanese and an English utterance into one single-language decode.
+SWITCH_PAUSE = 14
+# Haas-ja-v1.0-dialogue: lowest Japanese CER in evaluation/live_asr (FLEURS 2.79%).
+JA_MODEL = os.getenv("LOCAL_AUDIO_CAPTION_JA_MODEL", "dena-ai/Haas-ja-v1.0-dialogue")
 
 
 def choose_language(probabilities):
@@ -71,6 +79,35 @@ class TurboDecoder:
             without_timestamps=True, max_new_tokens=300,
         )
         return lang, "".join(s.text for s in segments).strip()
+
+
+class HaasDecoder:
+    """Japanese only. An offline model, so previews re-read the growing utterance."""
+
+    language = "ja"
+
+    def __init__(self, config: RuntimeConfig, model=JA_MODEL):
+        import haas_asr
+
+        device = "cuda" if config.device == "auto" else config.device
+        self.model = haas_asr.load_model(model, device=device)
+        # The first call compiles the Triton kernels. Do it before the client is ready.
+        self(np.zeros(RATE, dtype=np.float32), True)
+
+    def __call__(self, audio, final):
+        audio = audio * min(64.0, 0.85 / max(0.001, float(np.max(np.abs(audio)))))
+        result = self.model.transcribe([audio.astype(np.float32)], batch_size=1, verbose=False)
+        return "ja", result[0].text.strip()
+
+
+def open_decoder(config: RuntimeConfig, language="auto"):
+    if language == "ja":
+        try:
+            return HaasDecoder(config)
+        except Exception:
+            # Older images do not include haas-asr. Keep captions available.
+            logger.exception("Japanese caption model unavailable, using Whisper turbo")
+    return TurboDecoder(config, language)
 
 
 class Captions:

@@ -18,8 +18,8 @@ def request(path, payload=None):
         return json.load(response)
 
 
-async def captions():
-    async with connect(f"ws://127.0.0.1:{port}/ws/captions?language=auto&target=zh",
+async def captions(language):
+    async with connect(f"ws://127.0.0.1:{port}/ws/captions?language={language}&target=zh",
                        close_timeout=120) as ws:
         ready = json.loads(await asyncio.wait_for(ws.recv(), 120))
         if ready.get("type") != "ready" or ready.get("target") != "zh":
@@ -34,7 +34,8 @@ if __name__ == "__main__":
     if stages["active"]:
         raise SystemExit("Runtime busy. Retry when idle.")
     start = time.monotonic()
-    asyncio.run(captions())
+    for language in ("auto", "ja"):
+        asyncio.run(captions(language))
     response = request("/recordings/review", {
         "segments": ["会議は明日です。", "We will meet at noon."],
         "languages": ["ja", "en"], "target": "zh", "proofread": True,

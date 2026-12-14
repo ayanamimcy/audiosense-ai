@@ -14,10 +14,12 @@
 | 模型 | 快照 |
 |---|---|
 | mobiuslabsgmbh/faster-whisper-large-v3-turbo | 0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf |
+| Systran/faster-whisper-large-v3（录音后全文识别） | edaa852ec7e145841d8ffdb056a99866b5f0a478 |
+| dena-ai/Haas-ja-v1.0-dialogue（日语实时字幕） | 8722f3f855b2d6a1327d46c2d8d3dfaa842b5890 |
 | tencent/HY-MT1.5-1.8B | dbad03788f49709801014c95d481a514c272ca52 |
 | Qwen/Qwen3-4B-Instruct-2507 | cdbee75f17c01a7cc42f958dc650907174af0554 |
 
-需要重建时，从仓库根目录在对应主机分别运行以下命令。给重新构建的镜像分配新标签。CUDA 增量构建固定已验证的原镜像摘要，复用其 Torch 2.8、Faster Whisper 1.2.1 和 Transformers 4.57.6。依赖变更时使用完整 CUDA 构建。
+需要重建时，从仓库根目录在对应主机分别运行以下命令。给重新构建的镜像分配新标签。CUDA 增量构建固定已验证的原镜像摘要，复用其 Torch 2.8、Faster Whisper 1.2.1 和 Transformers 4.57.6。依赖变更时使用完整 CUDA 构建。日语实时字幕需要 haas-asr（NeMo 2.7.3），只有完整构建包含它；增量镜像的日语字幕会退回 turbo。首次加载 Haas 时 Triton 需要编译内核，约 10 秒。
 
 ```sh
 docker build --target app-runtime -t audiosense-app:next .
