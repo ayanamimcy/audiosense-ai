@@ -35,7 +35,7 @@ class RecordingReviewTest(unittest.TestCase):
 
     def test_misaligned_output_never_attaches(self):
         model = Mock()
-        model.generate.side_effect = ['bad', '[{"id":1,"translation":"乙"},{"id":0,"translation":"甲"}]']
+        model.generate.side_effect = ['bad', 'bad', '[{"id":1,"translation":"乙"},{"id":0,"translation":"甲"}]', '', '']
         rows = review_batch(model, ['A', 'B'], 0, 2)
         self.assertEqual([r['translation'] for r in rows], [None, None])
 
@@ -63,3 +63,11 @@ class RecordingReviewTest(unittest.TestCase):
         model.generate.side_effect = ['[]', '[0, 1, 2, 3, true]']
         rows = review_batch(model, ["A", "B", "C"], 0, 3, "off", join_candidates={2})
         self.assertEqual([row["join"] for row in rows], [False, False, True])
+
+    def test_copy_retry_and_protected_names(self):
+        model = Mock()
+        model.generate.side_effect = ['[{"id":0,"old":"とう","new":"大坪"}]',
+                                      '[{"id":0,"translation":"とうさんお願いします"}]', '请您来。']
+        row = review_batch(model, ['とうさんお願いします'], 0, 1)[0]
+        self.assertEqual(row['text'], 'とうさんお願いします')
+        self.assertEqual(row['translation'], '请您来。')

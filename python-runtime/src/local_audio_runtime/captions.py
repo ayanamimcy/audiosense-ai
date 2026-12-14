@@ -7,9 +7,9 @@ from .config import RuntimeConfig
 
 RATE = 16000
 FRAME = 512  # 32 ms at 16 kHz
-END_FRAMES = 25  # 800 ms
-MAX_FRAMES = 625  # 20 seconds
-SWITCH_PAUSE = 14  # check for language changes across shorter pauses
+END_FRAMES = 65  # 2080 ms
+MAX_FRAMES = 875  # 28 seconds
+SWITCH_PAUSE = 40  # check for language changes across shorter pauses
 
 
 def choose_language(probabilities):
@@ -134,7 +134,7 @@ class Captions:
         samples = np.frombuffer(data[:end], dtype="<i2").astype(np.float32) / 32768.0
         for frame in samples.reshape(-1, FRAME):
             prob = self.vad(frame)
-            if (prob >= 0.5 and self.quiet >= SWITCH_PAUSE and self.voiced >= 10
+            if (getattr(self.decode, "language", "auto") == "auto" and prob >= 0.5 and self.quiet >= SWITCH_PAUSE and self.voiced >= 10
                     and self.prefix_frames + len(self.frames) <= MAX_FRAMES - 5):
                 self._cache_prefix(events)
             self.elapsed += 1

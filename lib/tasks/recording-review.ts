@@ -15,8 +15,7 @@ export function mergeReview(segments: TranscriptSegment[], reviewed: unknown, ta
     if (row?.id !== i) throw new Error('Review segment order mismatch');
     const needsTranslation = target !== 'off' && (language === 'auto' ? segment.language : language) !== target;
     const translated = row.translation ?? (target === 'zh' ? row.zh : undefined);
-    if (typeof row.text !== 'string' || !row.text.trim() ||
-        (needsTranslation && (typeof translated !== 'string' || !translated.trim()))) {
+    if (typeof row.text !== 'string' || !row.text.trim()) {
       return segment;
     }
     const text = row.text.trim();
@@ -24,7 +23,7 @@ export function mergeReview(segments: TranscriptSegment[], reviewed: unknown, ta
       ...segment,
       ...(text === segment.text ? {} : { originalText: segment.text }),
       text,
-      ...(needsTranslation ? { translation: translated.trim() } : {}),
+      ...(needsTranslation && typeof translated === 'string' && translated.trim() ? { translation: translated.trim() } : {}),
     };
   });
 }

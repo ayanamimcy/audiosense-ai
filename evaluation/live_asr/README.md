@@ -90,3 +90,50 @@ LOCAL_AUDIO_ENGINE_DEVICE=cuda LOCAL_AUDIO_ENGINE_HOST=127.0.0.1 LOCAL_AUDIO_ENG
 ```
 
 This changes the weights only in the test process. The application default remains HY-MT1.5-1.8B.
+
+### Fixed-window Japanese replay
+
+Run `meeting.py` in a private output directory. It writes meeting text to the current directory.
+Use a fresh process for each model, a mono 16 kHz WAV, and the manifest from
+`fleurs.py`. Provide the absolute path to each local checkpoint.
+
+```sh
+export HF_HUB_OFFLINE=1 OMP_NUM_THREADS=4
+python "$BENCH/meeting.py" haas "$WAV" "$HAAS_NEMO" --manifest "$FLEURS"
+python "$BENCH/meeting.py" dialogue "$WAV" "$DIALOGUE_NEMO" --manifest "$FLEURS"
+python "$BENCH/meeting.py" sense "$WAV" "$SENSEVOICE_DIR" --manifest "$FLEURS"
+```
+
+The 4070 run used Python 3.12, Haas-ASR acc614f, NeMo 2.7.3, Triton 3.8.0
+(3.9.0 failed to load KDA), FunASR 1.4.29 and kaldi-native-fbank 1.23.3.
+Checkpoint revisions were third-intelligence/Haas-ja-v1.0 660728d,
+dena-ai/Haas-ja-v1.0-dialogue 8722f3f and FunAudioLLM/SenseVoiceSmall 3847d57.
+The meeting had 74 non-overlapping 24 s windows including the shorter tail.
+No external VAD, beam tuning or proofreading was applied. Latency covers
+30 independent 3 s clips after one warmup. Peak allocation uses PyTorch's
+allocator during inference. CER uses only six Japanese FLEURS clips and
+the same normalization as bench.py. Do not infer meeting CER from this sample.
+
+### Paired replay with HY-MT
+
+Run `hybrid_replay.py` outside the repo. Add the project's `python-runtime/src`
+to PYTHONPATH for CaptionTranslator. Pre-cache HY-MT and the ASR weights.
+Use the environment from meeting.py for Haas and SenseVoice, and the Qwen
+environment from bench.py for mixed Qwen replay. ROOT contains the FLEURS
+manifest and jecs-phrases/manifest.jsonl.
+
+```sh
+python "$BENCH/hybrid_replay.py" haas "$ROOT" --model "$HAAS_NEMO" --wav "$WAV" --paced
+python "$BENCH/hybrid_replay.py" english "$ROOT" --model "$SENSEVOICE_DIR" --paced
+python "$BENCH/hybrid_replay.py" mixed "$ROOT" --model "$SENSEVOICE_DIR" --paced
+python "$BENCH/hybrid_replay.py" qwen "$ROOT" --paced
+```
+
+Each run holds one ASR and one translator on GPU, re-decodes the growing
+prefix every second, then translates the final text. The Japanese test uses
+12 selected six-second excerpts from a long meeting (minimum 1614 s).
+Do not publish the output files. They contain recognized and translated text.
+With --paced, first and tail measure delay from clip start to first nonempty
+text and from clip end to final Chinese translation. Without pacing these are
+estimates. Percentiles use milliseconds. Peak MiB covers PyTorch allocations
+after warm-up. The test excludes VAD endpoint detection and network/UI time.

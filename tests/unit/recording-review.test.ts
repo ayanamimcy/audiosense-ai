@@ -10,7 +10,7 @@ test('review preserves timing, speaker and the unedited transcript', () => {
   assert.deepEqual(mergeReview([segment], [review]), [
     { ...segment, originalText: segment.text, text: review.text, translation: review.zh },
   ]);
-  assert.deepEqual(mergeReview([segment], [{ ...review, zh: null }]), [segment]);
+  assert.deepEqual(mergeReview([segment], [{ ...review, zh: null }]), [{ ...segment, text: review.text, originalText: segment.text }]);
 });
 
 test('review rejects missing or misaligned segments', () => {

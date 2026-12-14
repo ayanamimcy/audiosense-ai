@@ -418,6 +418,37 @@ async def review_recording(payload: ReviewRequest, request: Request):
                 finally:
                     del model
                     await asyncio.to_thread(release_accelerator_memory)
+        missing = [row for row in reviewed if payload.target != "off" and not row["translation"]
+                   and (not payload.languages or payload.languages[row["id"]] != payload.target)]
+        if missing:
+            from .caption_translation import CaptionTranslator
+            from .recording_review import usable_translation
+            # Load the specialist only after releasing the reviewer.
+            while missing:
+                async with stages.run("review"):
+                    await asyncio.to_thread(manager.release_models)
+                    translator = None
+                    try:
+                        translator = await asyncio.to_thread(CaptionTranslator, config.device)
+                        while missing:
+                            if await request.is_disconnected():
+                                raise HTTPException(status_code=409, detail="Review cancelled")
+                            row = missing.pop()
+                            try:
+                                value = await asyncio.to_thread(translator, row["text"], payload.target)
+                                if usable_translation(row["text"], value, payload.target):
+                                    row["translation"] = value
+                                    row["ok"] = row.get("proofread_ok", False)
+                            except ValueError:
+                                pass
+                            if _caption_lock.locked():
+                                break
+                    except (OSError, RuntimeError):
+                        # Keep successful rows even when optional weights are unavailable.
+                        break
+                    finally:
+                        del translator
+                        await asyncio.to_thread(release_accelerator_memory)
         return {"segments": reviewed}
 
 

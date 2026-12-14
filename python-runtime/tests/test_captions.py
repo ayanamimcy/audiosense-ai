@@ -42,16 +42,16 @@ class CaptionTests(unittest.TestCase):
         self.assertEqual(choose_language([("zh", 0.9), ("en", 0.1)]), "ja")
 
     def test_pause_inside_sentence_does_not_commit_but_language_switch_does(self):
-        events = self.stream.feed(pcm([6000]*36 + [0]*19 + [6000]*32 + [0]*25))
+        events = self.stream.feed(pcm([6000]*36 + [0]*19 + [6000]*32 + [0]*END_FRAMES))
         self.assertEqual([e["language"] for e in events if e["type"] == "final"], ["ja"])
         self.assertGreaterEqual(sum(e["type"] == "partial" for e in events), 2)
-        self.assertEqual(events[-1]["text"], "finalfinal")
-        events = self.stream.feed(pcm([6000]*36 + [0]*19 + [-6000]*32), True)
+        self.assertEqual(events[-1]["text"], "final")
+        events = self.stream.feed(pcm([6000]*36 + [0]*40 + [-6000]*32), True)
         self.assertEqual([(e["id"], e["language"]) for e in events], [(1, "ja"), (2, "en")])
         self.assertEqual(events[1]["endMs"] - events[0]["endMs"], 32*32)
 
     def test_new_thresholds_and_incremental_updates(self):
-        self.assertEqual((END_FRAMES * 32, MAX_FRAMES * 32), (800, 20000))
-        events = self.stream.feed(pcm([6000]*75 + [0]*24))
+        self.assertEqual((END_FRAMES * 32, MAX_FRAMES * 32), (2080, 28000))
+        events = self.stream.feed(pcm([6000]*75 + [0]*(END_FRAMES-1)))
         self.assertEqual([e["endMs"] for e in events], [800, 1600, 2400])
         self.assertEqual(self.stream.feed(pcm([0]))[0]["type"], "final")
