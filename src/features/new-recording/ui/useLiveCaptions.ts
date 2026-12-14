@@ -50,8 +50,11 @@ export function useLiveCaptions(language: string, translateTo: string) {
     document.addEventListener('visibilitychange', foreground);
     const detach = () => document.removeEventListener('visibilitychange', foreground);
     let finish: (() => void) | undefined;
+    // Audio recorded before the runtime is ready (64 ms per packet). A cold runtime
+    // can take tens of seconds, so allow a minute and send the backlog in one burst.
     const pending: Array<ArrayBuffer | string> = [];
-    let timeout = window.setTimeout(fail, 30000);
+    const MAX_PENDING = 940;
+    let timeout = window.setTimeout(fail, 60000);
 
     function close() {
       if (closed) return;
@@ -73,12 +76,18 @@ export function useLiveCaptions(language: string, translateTo: string) {
     function send(packet: ArrayBuffer | string) {
       if (closed) return;
       if (!ready) {
-        if (pending.length >= 470) return fail();
+        if (pending.length >= MAX_PENDING) return fail();
         pending.push(packet);
         return;
       }
       if (socket?.readyState !== WebSocket.OPEN || socket.bufferedAmount > 320000) return fail();
       socket.send(packet);
+    }
+
+    function flushPending() {
+      // bufferedAmount grows with every queued packet, so the live limit would reject the backlog.
+      if (socket?.readyState !== WebSocket.OPEN) return fail();
+      for (const packet of pending.splice(0)) socket.send(packet);
     }
 
     active.current = {
@@ -114,7 +123,7 @@ export function useLiveCaptions(language: string, translateTo: string) {
             setActiveTarget(event.target === target ? target : '');
             setStatus(target && event.target !== target ? 'Translation unavailable · Original captions only'
               : target ? `${source} → ${languageLabel(target)}` : `Listening · ${source}`);
-            for (const packet of pending.splice(0)) send(packet);
+            flushPending();
           } else if (event.type === 'done') {
             close();
           } else {

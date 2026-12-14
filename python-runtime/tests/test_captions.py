@@ -85,3 +85,17 @@ class DecoderChoiceTests(unittest.TestCase):
                 mock.patch.object(captions, "TurboDecoder") as turbo, self.assertLogs(captions.logger):
             self.assertIs(open_decoder(self.config, "ja"), turbo.return_value)
             turbo.assert_called_with(self.config, "ja")
+
+    def test_haas_restored_once_without_cuda_graphs(self):
+        from omegaconf import OmegaConf
+
+        fake = mock.Mock()
+        loaded = fake.load_model.return_value
+        loaded.cfg.decoding = OmegaConf.create({"strategy": "greedy_batch", "greedy": {"max_symbols": 10}})
+        with mock.patch.dict("sys.modules", {"haas_asr": fake}), mock.patch.object(captions, "_haas", None):
+            self.assertIs(captions.haas_model(), loaded)
+            self.assertIs(captions.haas_model(), loaded)
+        fake.load_model.assert_called_once()
+        self.assertEqual(fake.load_model.call_args.kwargs["device"], "cpu")
+        decoding = loaded.change_decoding_strategy.call_args.args[0]
+        self.assertFalse(decoding.greedy.use_cuda_graph_decoder)

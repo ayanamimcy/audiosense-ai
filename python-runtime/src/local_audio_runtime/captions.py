@@ -1,7 +1,9 @@
 """Japanese-first bilingual captions. One session owns its VAD and audio state."""
 from collections import deque
+import copy
 import logging
 import os
+import threading
 
 import numpy as np
 
@@ -81,18 +83,53 @@ class TurboDecoder:
         return lang, "".join(s.text for s in segments).strip()
 
 
+_haas = None
+_haas_lock = threading.Lock()
+
+
+def haas_model(model=JA_MODEL):
+    """Restore once (about 15 s) and keep the weights in host memory between sessions."""
+    global _haas
+    with _haas_lock:
+        if _haas is None:
+            import torch
+            import haas_asr
+            from omegaconf import open_dict
+
+            loaded = haas_asr.load_model(model, device="cpu", dtype=torch.bfloat16)
+            decoding = copy.deepcopy(loaded.cfg.decoding)
+            # CUDA graphs capture device addresses; they crash after the model moves.
+            with open_dict(decoding):
+                decoding.greedy.use_cuda_graph_decoder = False
+            loaded.change_decoding_strategy(decoding, verbose=False)
+            _haas = loaded
+        return _haas
+
+
+def preload_haas():
+    try:
+        haas_model()
+        logger.info("Japanese caption model ready in host memory")
+    except ImportError:
+        logger.info("haas-asr not installed; Japanese captions use Whisper turbo")
+    except Exception:
+        logger.exception("Could not preload the Japanese caption model")
+
+
 class HaasDecoder:
     """Japanese only. An offline model, so previews re-read the growing utterance."""
 
     language = "ja"
 
-    def __init__(self, config: RuntimeConfig, model=JA_MODEL):
-        import haas_asr
-
+    def __init__(self, config: RuntimeConfig):
         device = "cuda" if config.device == "auto" else config.device
-        self.model = haas_asr.load_model(model, device=device)
-        # The first call compiles the Triton kernels. Do it before the client is ready.
+        # Moving the cached model takes about 0.25 s instead of a full restore.
+        self.model = haas_model().to(device)
+        # The first call in a process compiles the Triton kernels.
         self(np.zeros(RATE, dtype=np.float32), True)
+
+    def close(self):
+        self.model.to("cpu")
 
     def __call__(self, audio, final):
         audio = audio * min(64.0, 0.85 / max(0.001, float(np.max(np.abs(audio)))))
@@ -105,6 +142,8 @@ def open_decoder(config: RuntimeConfig, language="auto"):
         try:
             return HaasDecoder(config)
         except Exception:
+            if _haas is not None:
+                _haas.to("cpu")
             # Older images do not include haas-asr. Keep captions available.
             logger.exception("Japanese caption model unavailable, using Whisper turbo")
     return TurboDecoder(config, language)
