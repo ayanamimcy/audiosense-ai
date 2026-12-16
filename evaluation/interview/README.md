@@ -1,0 +1,91 @@
+# Interview card matching
+
+Measures whether an interviewer's question brings up the right prepared card, and whether
+nothing is shown when there is nothing to answer. All people, companies and projects are fictional.
+
+```bash
+# Python environment needs torch and transformers >= 4.56. The embedding model (37M
+# parameters) runs on CPU and is downloaded on first use.
+npm run eval:interview -- --python /path/to/venv/bin/python --set dev
+npm run eval:interview -- --python /path/to/venv/bin/python --set test --label test-<model>
+```
+
+The `hybrid+llm` arm sends questions and candidate cards to `LLM_API_BASE_URL` using
+`LLM_API_KEY`, or to `--llm-url` (an OpenAI-compatible server) with `--llm-model`. Without
+either it is skipped. Do not point it at an external service with real interview material
+unless the owner agreed to that.
+
+- `dev.jsonl` is for tuning. `test.jsonl` is for a decision: once its errors have been used to
+  change the matching code or prompt, it is a second dev set and needs replacing.
+- Keep a private set written by someone else, from real phrasing, outside Git for the final
+  decision: `--questions /path/private.jsonl --cards /path/cards.json`. Result files hold card
+  and question ids, not question text.
+- `expected: []` means no card may be shown automatically.
+- `top3` is what the user can still pick by hand. `correct` is the card shown automatically.
+  Across rounds the worst one is reported. Timeouts and invalid replies are never correct.
+- `hybrid` latency covers embedding and ranking. `hybrid+llm` latency is the LLM request alone.
+
+## Results · 2026-12-16
+
+i9-13900H, 4 CPU threads, ruri-v3-30m, 5 candidates sent to the LLM. Qwen3-4B-Instruct-2507
+(BF16) ran on an RTX 4070 Ti SUPER with no captions running, 5 rounds. gpt-6-luna ran through an
+OpenAI-compatible gateway with `--reasoning-effort none`, 3 rounds.
+
+| `test`, 20 answerable + 10 not | In top 3 | Correct | Wrong card | False alarms | p95 ms |
+|---|---:|---:|---:|---:|---:|
+| keyword | 12/20 | 5/20 | 13 | 4/10 | 0.2 |
+| vector | 18/20 | 17/20 | 3 | 8/10 | 7.8 |
+| hybrid | 20/20 | 17/20 | 3 | 8/10 | 8.0 |
+| hybrid + Qwen3-4B | 20/20 | 20/20 | 0 | **4/10** | 100.4 |
+| hybrid + gpt-6-luna | 20/20 | 20/20 | 0 | 0/10 | **1606.7** |
+
+The accuracy gate is top 3 ≥ 19, correct ≥ 17 and no false alarms. The latency gate is a selection
+p95 of 1.5 s. Each model misses one:
+
+- Qwen3-4B raises false alarms. Three of the four are questions with no referent and no context
+  (「それはなぜですか」). The fourth matched overseas travel to the remote-work card.
+- gpt-6-luna is accurate but slow: p50 1024 ms, and 1 of 84 requests hit the 2 s timeout.
+
+Parameters were chosen on `dev`, and neither the code nor the prompt changed between the two `test`
+runs. On `dev`, d13 (「どうして弊社なのでしょうか」) fails for both models because retrieval leaves the
+right card out of the five candidates. The cards, questions and prompt share one author, so real
+interviews will score lower.
+
+### After the follow-up rule
+
+Questions that open with a reference and have no context are no longer decided automatically, and
+follow-ups are searched together with the previous question. With Qwen3-4B, `dev` (now 16 + 10)
+gives 14/16 correct, 2 wrong cards and 0/10 false alarms. `test` gives 20/20 and 1/10 (t30), but
+its errors prompted this change, so that is a regression check and **not** a pass. A new set is
+needed. Still wrong on `dev`: d13, and d26, where 「それはどうしてですか」 after the salary question
+selects the reason for leaving.
+
+## Sharing one GPU with live captions · 2026-12-16
+
+Runtime captions (Haas-ja-v1.0-dialogue + HY-MT1.5-1.8B) and Qwen3-4B BF16 in a second process on
+an RTX 4070 Ti SUPER, 16,376 MiB, torch 2.8.0, transformers 4.57.6. Each run replays 176 s of six
+FLEURS clips at wall-clock speed. The first 20 s are excluded. Lag is measured from `endMs`, so the
+2.08 s endpoint silence is not included. Translation lag starts at the source final. Values are
+p50 / p95 ms, with 15 finals per run, so p95 is the slowest one.
+
+| Load | Preview lag | Final lag | Translation lag | Selection | Whole-device peak MiB |
+|---|---:|---:|---:|---:|---:|
+| captions only | 164 / 216 | 189 / 254 | 188 / 331 | — | 6161 |
+| captions only, repeat | 159 / 210 | 184 / 250 | 186 / 328 | — | 6172 |
+| 4B loaded, idle | 161 / 215 | 187 / 250 | 326 / 648 | — | 14295 |
+| one selection per 5 s | 162 / 223 | 186 / 249 | 534 / 962 | 105 / 131 | 14305 |
+| one selection per 5 s, repeat | 161 / 216 | 186 / 249 | 184 / 329 | 104 / 116 | 14287 |
+| selections back to back | 194 / 280 | 238 / 331 | 412 / 726 | 98 / 141 | 14329 |
+
+Source captions are unaffected at a realistic rate. Translation lag varied between runs without a
+clear link to the selection load. The peak includes about 1 GB used by the desktop and leaves about
+2 GB free. Not covered: two live caption tracks, sessions longer than three minutes, and file
+transcription or review while the 4B model is loaded.
+
+```bash
+python evaluation/interview/llm_server.py   # second process, port 18080
+python evaluation/interview/gpu_share.py ja-*.wav --label load --request body.json --interval 5
+```
+
+`body.json` is a chat completion request from `buildSelectionMessages`. Wait a few seconds between
+runs: the runtime answers 1013 until the previous session has released its models.

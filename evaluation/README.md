@@ -8,6 +8,7 @@ setting or prompt change can be judged by numbers instead of impressions.
 | [CUDA live ASR benchmark](live_asr/README.md) | Whisper small and large-v3-turbo, Nemotron 3.5 and Qwen3-ASR accuracy, first and final latency, GPU memory | JSON and Markdown comparison |
 | `npm run eval:asr -- --label <name> [--provider <id>]` | Transcription error rate (CER for ja/zh/ko, WER otherwise) and speed (real-time factor) | `results/asr/<name>.json` |
 | `npm run eval:retrieval -- --email <you> [--enhance]` | Whether search / Ask AI finds the right recording and moment, for FTS, vector and hybrid modes | `results/retrieval/<label>.json` |
+| `npm run eval:interview -- --python <python> [--set test]` | Whether the right prepared interview card is chosen, and none when nothing applies ([details](interview/README.md)) | `results/interview/<label>.json` |
 | `npm run eval:report` | Compares every run above | `reports/evaluation-report.md` |
 
 Metric code is in [`lib/evaluation/metrics.ts`](../lib/evaluation/metrics.ts) and is unit-tested.
