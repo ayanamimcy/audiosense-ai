@@ -133,5 +133,50 @@ the translation weights were still loading. That pass also showed a wrong card f
 
 Limits: a synthetic voice with clean audio, scripts written by the author of the matching code and
 used while developing it, one machine over loopback. Real interviewers hesitate, overlap and are
-misheard. Questions split by more than 2.08 s of silence are still treated as two, and there is no
-manual trigger yet.
+misheard. Questions split by more than 2.08 s of silence are still treated as two.
+
+## Answers on request · 2026-12-16
+
+One real 64-minute interview, used with the candidate's consent and kept out of the repository,
+changed the plan. Automatic cards did not survive it: 7/14 correct, 16/32 false alarms, right card
+p50 / p95 2619 / 3097 ms. With hand-corrected questions the 4B model still picked a card for 23 of 28
+questions that had none. Two thirds of the questions had no card, and many were follow-ups to what
+the candidate had just said.
+
+So the replay page now works on request. Press Space when the question ends:
+
+1. The last 30 seconds are recognized again with large-v3, locally (`POST /api/interview/recognize`).
+2. Cards are searched with the last 60 characters, without a model choosing one.
+3. `INTERVIEW_ANSWER_*` drafts one sentence and two or three points from the conversation and the
+   cards, each with its source (`POST /api/interview/answer`). Text and cards leave the machine if
+   that server is external; audio does not.
+
+Automatic cards remain behind a switch, for measuring.
+
+```bash
+npm run eval:interview-answer -- --wav full.wav --labels full.labels.json --output private/answers.json \
+  --email you@example.com --password ...
+```
+
+37 questions, key pressed 500 ms after the annotated end, live captions running on the same GPU and
+used as conversation, `gpt-6.2-sol` with low effort over the internet:
+
+| | Result |
+|---|---:|
+| Drafted an answer | 28, of which 26 to the point in the author's reading |
+| Said the material has no answer | 7 |
+| Asked to repeat the question | 1 |
+| Failed, no text within 8 s | 1 |
+| Expected card among those listed | 13/14 |
+| Question recognized, p50 / p95 | 764 / 1370 ms |
+| First sentence, p50 / p95 | 2596 / 4473 ms |
+| Complete, p50 / p95 | 3975 / 5627 ms |
+
+Times start at the key press. The run before it had no failures and 2679 / 3482 ms for the first
+sentence. Whole-device peak was about 10.8 GB, sampled every 10 s. `mode=answer` loads large-v3 for
+the session, so do not combine it with the local 4B model on a 16 GB card.
+
+Limits: one interview, labelled and judged by the author. The 60-character search, the cards added
+from the draft and the rule to prefer prepared answers were all chosen on these questions. Both
+speakers were on one track without speaker labels. A source shows where a point claims to come from;
+it does not prove the point says the same thing.

@@ -32,6 +32,7 @@
     "eval:retrieval": "node --import tsx evaluation/retrieval-eval.ts",
     "eval:interview": "node --import tsx evaluation/interview-eval.ts",
     "eval:interview-replay": "node --import tsx evaluation/interview-replay.ts",
+    "eval:interview-answer": "node --import tsx evaluation/interview-answer.ts",
     "eval:report": "node --import tsx evaluation/report.ts"
   },
   "dependencies": {

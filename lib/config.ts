@@ -266,6 +266,12 @@ const interview = Object.freeze({
   llmBaseUrl: stripTrailingSlash(str(process.env.INTERVIEW_LLM_BASE_URL, '')),
   llmApiKey: str(process.env.INTERVIEW_LLM_API_KEY, ''),
   llmModel: str(process.env.INTERVIEW_LLM_MODEL, 'Qwen3-4B-Instruct-2507'),
+  // Writes answers on request. It receives the conversation and the cards in full.
+  answerBaseUrl: stripTrailingSlash(str(process.env.INTERVIEW_ANSWER_BASE_URL, '')),
+  answerApiKey: str(process.env.INTERVIEW_ANSWER_API_KEY, ''),
+  answerModel: str(process.env.INTERVIEW_ANSWER_MODEL, ''),
+  // Sent only when set; not every model accepts it.
+  answerReasoningEffort: str(process.env.INTERVIEW_ANSWER_REASONING_EFFORT, ''),
 });
 
 // ---------------------------------------------------------------------------

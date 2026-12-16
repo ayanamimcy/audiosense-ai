@@ -77,6 +77,17 @@ async function select(question: string, candidates: AnswerCard[], context: Quest
   return parseSelection(body.choices?.[0]?.message?.content || '', candidates);
 }
 
+/** Cards closest to the text, best first, without asking a model to choose. */
+export async function findCards(text: string, cards: readonly AnswerCard[], signal: AbortSignal): Promise<Candidates> {
+  const vector = await rankVectors(text, cards, signal).catch((error: unknown) => {
+    signal.throwIfAborted();
+    log.warn('Interview embeddings unavailable, using keywords', { error: error instanceof Error ? error.message : String(error) });
+    return null;
+  });
+  const ranked = fuseCandidates(text, cards, { keyword: rankByKeyword(text, cards), vector: vector || [] }, {});
+  return { cards: ranked.slice(0, SHOWN), keywordOnly: !vector };
+}
+
 /**
  * `cards` must already be limited to what this user may see in this application.
  * Never logs the question or the cards.

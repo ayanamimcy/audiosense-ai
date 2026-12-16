@@ -2,12 +2,12 @@ import { replayCaptions, type CaptionSocket } from './captionReplay';
 import type { ReplayLog, Scenario } from './metrics';
 import { QuestionTracker, type CardView, type Suggest } from './questionTracker';
 
-/** Plays one annotated scenario through live captions and card selection. */
+/** Plays one recording through live captions and, with `suggest`, automatic card selection. */
 export async function runReplay(input: {
   socket: CaptionSocket;
   pcm: Int16Array;
   scenario: Scenario;
-  suggest: Suggest;
+  suggest: Suggest | null;
   signal: AbortSignal;
   onStart?: () => void;
   onEvent?: (event: any) => void;
@@ -15,7 +15,7 @@ export async function runReplay(input: {
 }): Promise<ReplayLog> {
   const log: ReplayLog = { events: [], views: [] };
   let started = 0;
-  const tracker = new QuestionTracker(input.suggest, (view) => {
+  const tracker = input.suggest && new QuestionTracker(input.suggest, (view) => {
     log.views.push({ at: performance.now() - started, view });
     input.onView?.(view);
   });
@@ -25,15 +25,15 @@ export async function runReplay(input: {
       onStart() {
         started = performance.now();
         // Stands in for the user picking a project when the interviewer turns to it.
-        for (const turn of input.scenario.turns) {
-          timers.push(setTimeout(() => tracker.selectProject(turn.project ?? null), turn.startMs));
+        for (const turn of tracker ? input.scenario.turns : []) {
+          timers.push(setTimeout(() => tracker!.selectProject(turn.project ?? null), turn.startMs));
         }
         input.onStart?.();
       },
       onEvent(event, at) {
         log.events.push({ at, event });
         input.onEvent?.(event);
-        tracker.handle(event);
+        tracker?.handle(event);
       },
     }, input.signal);
   } finally {

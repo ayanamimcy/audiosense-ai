@@ -17,7 +17,7 @@ export function attachCaptionProxy(server: Server) {
     const language = params.get('language') ?? 'auto';
     const target = params.get('target') ?? 'off';
     const mode = params.get('mode') ?? '';
-    if (!LANGUAGE_OPTIONS.some(item => item.value === language) || translationTarget(target, '') !== target || !['', 'interview'].includes(mode)) {
+    if (!LANGUAGE_OPTIONS.some(item => item.value === language) || translationTarget(target, '') !== target || !['', 'interview', 'answer'].includes(mode)) {
       return socket.destroy();
     }
     socket.on('error', () => socket.destroy());
