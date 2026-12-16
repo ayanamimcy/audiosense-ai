@@ -15,8 +15,8 @@ test('cards of another application are never visible', () => {
 });
 
 test('only pure acknowledgements are skipped', () => {
-  for (const text of ['はい', 'はい、なるほど。', 'そうなんですね、ありがとうございます']) assert.equal(isAcknowledgement(text), true, text);
-  for (const text of ['はい、では自己紹介をお願いします', 'なるほど、それはなぜですか']) assert.equal(isAcknowledgement(text), false, text);
+  for (const text of ['はい', 'はい、なるほど。', 'そうなんですね、ありがとうございます', 'なるほど、それは大変でしたね。']) assert.equal(isAcknowledgement(text), true, text);
+  for (const text of ['はい、では自己紹介をお願いします', 'なるほど、それはなぜですか', '次は志望動機ですね', 'それはどのくらいですか']) assert.equal(isAcknowledgement(text), false, text);
 });
 
 test('keyword ranking ignores grammar shared by every question', () => {

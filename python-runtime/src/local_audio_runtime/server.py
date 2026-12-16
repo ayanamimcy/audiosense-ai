@@ -20,7 +20,7 @@ from .config import load_config
 from .live_engine import LiveModeConfig, LiveModeEngine, LiveModeState
 from .model_manager import ModelManager
 from .recording_review import ReviewRequest, batches, load_reviewer, review_batch
-from .schemas import HealthResponse, TranscriptionRequest, TranscriptionResponse
+from .schemas import EmbeddingRequest, HealthResponse, TranscriptionRequest, TranscriptionResponse
 
 logging.basicConfig(
     level=logging.INFO,
@@ -120,6 +120,14 @@ def capabilities() -> dict[str, object]:
             "diarization_strategy": config.diarization_strategy,
         },
     }
+
+
+@app.post("/interview/embeddings")
+def interview_embeddings(payload: EmbeddingRequest) -> dict[str, object]:
+    # CPU only, so it neither waits for nor takes the GPU stage lock.
+    from .text_embedding import MODEL, embed
+
+    return {"model": MODEL, "vectors": embed(payload.texts, payload.kind)}
 
 
 @app.post("/transcribe", response_model=TranscriptionResponse)
@@ -476,6 +484,7 @@ async def captions_socket(websocket: WebSocket) -> None:
     await websocket.accept()
     language = websocket.query_params.get("language", "auto")
     target = websocket.query_params.get("target", "off")
+    interview = websocket.query_params.get("mode") == "interview"
     if language not in (*LANGUAGES, "auto") or target not in (*LANGUAGES, "off"):
         await websocket.close(code=1008, reason="Unsupported language")
         return
@@ -487,7 +496,7 @@ async def captions_socket(websocket: WebSocket) -> None:
         try:
             await asyncio.to_thread(manager.release_models)
             decoder = await asyncio.to_thread(open_decoder, config, language)
-            stream = Captions(await asyncio.to_thread(StreamingVad), decoder)
+            stream = Captions(await asyncio.to_thread(StreamingVad), decoder, pauses=interview)
             if target not in ("off", language):
                 translations = open_translation(config.device, websocket.send_json, target)
             await websocket.send_json({"type": "ready", "target": target if translations else None})

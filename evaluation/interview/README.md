@@ -89,3 +89,49 @@ python evaluation/interview/gpu_share.py ja-*.wav --label load --request body.js
 
 `body.json` is a chat completion request from `buildSelectionMessages`. Wait a few seconds between
 runs: the runtime answers 1013 until the previous session has released its models.
+
+## Speech to card replay · 2026-12-16
+
+`replay/*.json` are two scripted interviews, 26 turns including acknowledgements, corrections after
+a pause, follow-ups and questions without a card. `synthesize.py` speaks them with Open JTalk, so
+the end of every question is known to the sample.
+
+```bash
+pip install pyopenjtalk scipy soundfile
+python evaluation/interview/synthesize.py evaluation/interview/replay/*.json --output /tmp/replay
+python evaluation/interview/llm_server.py          # or any OpenAI-compatible server
+# Run the Python runtime, then the app with:
+#   INTERVIEW_REPLAY=true INTERVIEW_LLM_BASE_URL=http://127.0.0.1:18080/v1
+npm run eval:interview-replay -- --dir /tmp/replay --email you@example.com --password ... --repeat 2
+```
+
+The same replay runs in the browser at `/interview-replay`: choose a WAV and its labels. To use a
+real recording, write a labels file with `application` and `turns` (`id`, `kind`, `question`,
+`startMs`, `endMs`, `expected`, optional `project`). `endMs` is the annotated end of speech.
+
+With `mode=interview` the runtime reports the text after 544 ms of quiet (`"pause": true`). The card
+is requested then, marked tentative, withdrawn if the speaker goes on, and settled by the final.
+
+Same machine and models as above, captions, translation and selection on one GPU, two rounds
+(38 answerable, 14 not). Delays are p50 / p95 ms from the annotated end of speech.
+
+| | Final captions only | With pause previews | Target |
+|---|---:|---:|---:|
+| Correct | 38/38 | 38/38 | |
+| False alarms | 0/14 | 0/14 | 0 |
+| Right card shown | 2470 / 2587 | 889 / 980 | p95 ≤ 1500 |
+| Final caption | 2292 / 2420 | 2289 / 2420 | not slower |
+| Wrong card shown briefly | 0 | 4 | |
+
+Candidates arrived in 42 ms p95 and the whole request took 194 ms p95. The four brief wrong cards are
+the same two turns in both rounds (a10, h09): the speaker pauses for 900 ms after naming another
+topic, and the card is withdrawn when they go on.
+
+In an earlier single pass right after the runtime started, the first question took 2347 ms because
+the translation weights were still loading. That pass also showed a wrong card for
+「それは大変でしたね」, which led to the comment rule in `isAcknowledgement`.
+
+Limits: a synthetic voice with clean audio, scripts written by the author of the matching code and
+used while developing it, one machine over loopback. Real interviewers hesitate, overlap and are
+misheard. Questions split by more than 2.08 s of silence are still treated as two, and there is no
+manual trigger yet.

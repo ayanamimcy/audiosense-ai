@@ -1,0 +1,14 @@
+{"application": "hinode", "turns": [
+  {"id": "h01", "kind": "none-ack", "parts": ["本日はよろしくお願いします。"], "expected": []},
+  {"id": "h02", "kind": "paraphrase", "parts": ["これまでのご経歴を簡単にお話しいただけますか。"], "expected": ["intro"]},
+  {"id": "h03", "kind": "paraphrase", "parts": ["ご自身の得意なことは何だと思いますか。"], "expected": ["strength"]},
+  {"id": "h04", "kind": "negation", "parts": ["得意なことではなくて、", 900, "苦手なことについても教えてください。"], "expected": ["weakness"]},
+  {"id": "h05", "kind": "none-ack", "parts": ["そうなんですね。"], "expected": []},
+  {"id": "h06", "kind": "paraphrase", "parts": ["後輩を育てた経験はありますか。"], "expected": ["mentoring"]},
+  {"id": "h07", "kind": "paraphrase", "parts": ["在庫管理のシステムについて、", 700, "概要を説明していただけますか。"], "expected": ["inv-overview"]},
+  {"id": "h08", "kind": "followup", "project": "在庫管理", "parts": ["それによって、どのくらい効果が出ましたか。"], "expected": ["inv-result"]},
+  {"id": "h09", "kind": "specific", "parts": ["物流の会社はたくさんありますが、", 900, "なぜ当社に応募されたのですか。"], "expected": ["hinode-motivation"]},
+  {"id": "h10", "kind": "none-material", "parts": ["海外への転勤は可能ですか。"], "expected": []},
+  {"id": "h11", "kind": "paraphrase", "parts": ["今、ほかの会社の選考は受けていますか。"], "expected": ["other-companies"]},
+  {"id": "h12", "kind": "paraphrase", "parts": ["もし採用になった場合、", 700, "いつから働けますか。"], "expected": ["start-date"]}
+]}

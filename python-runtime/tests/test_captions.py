@@ -6,7 +6,7 @@ from unittest import mock
 
 from local_audio_runtime import captions
 from local_audio_runtime.captions import (
-    Captions, END_FRAMES, FRAME, MAX_FRAMES, SWITCH_PAUSE, choose_language, open_decoder,
+    Captions, END_FRAMES, FRAME, MAX_FRAMES, PAUSE_FRAMES, SWITCH_PAUSE, choose_language, open_decoder,
 )
 
 
@@ -67,6 +67,52 @@ class CaptionTests(unittest.TestCase):
         stream = Captions(lambda frame: float(abs(frame[0]) > 0.1), decode)
         events = stream.feed(pcm([6000]*36 + [0]*SWITCH_PAUSE + [6000]*32 + [0]*END_FRAMES))
         self.assertEqual([(e["id"], e["text"]) for e in events if e["type"] == "final"], [(0, "final")])
+
+
+class PauseTests(unittest.TestCase):
+    def stream(self, pauses=True):
+        # The "text" is the number of voiced frames, so a missing tail is visible.
+        self.decoded = []
+
+        def decode(audio, final):
+            text = str(int((np.abs(audio[::FRAME]) > 0.1).sum()))
+            self.decoded.append(text)
+            return "ja", text
+        decode.language = "ja"
+        return Captions(lambda frame: float(abs(frame[0]) > 0.1), decode, pauses=pauses)
+
+    def test_pause_reports_the_tail_once_at_the_threshold(self):
+        stream = self.stream()
+        self.assertEqual([e["text"] for e in stream.feed(pcm([6000]*35 + [0]*(PAUSE_FRAMES-1)))], ["25"])
+        event, = stream.feed(pcm([0]))
+        self.assertEqual((event["type"], event["text"], event["pause"], event["id"]), ("partial", "35", True, 0))
+        self.assertEqual(event["endMs"], (35 + PAUSE_FRAMES) * 32)
+        self.assertEqual(stream.feed(pcm([0]*(END_FRAMES-PAUSE_FRAMES-1))), [])
+        final, = stream.feed(pcm([0]))
+        self.assertEqual((final["type"], final["text"]), ("final", "35"))
+        self.assertNotIn("pause", final)
+
+    def test_each_pause_is_reported_and_speech_resets_it(self):
+        events = self.stream().feed(pcm([6000]*10 + [0]*30 + [6000]*10 + [0]*30))
+        self.assertEqual([e["text"] for e in events if e.get("pause")], ["10", "20"])
+
+    def test_pause_reuses_a_preview_taken_on_the_last_voiced_frame(self):
+        events = self.stream().feed(pcm([6000]*25 + [0]*PAUSE_FRAMES))
+        self.assertEqual([(e["text"], e.get("pause", False)) for e in events], [("25", False), ("25", True)])
+        self.assertEqual(self.decoded, ["25"])
+
+    def test_noise_stop_and_default_mode_report_no_pause(self):
+        self.assertEqual(self.stream().feed(pcm([6000]*2 + [0]*40)), [])
+        events = self.stream().feed(pcm([6000]*10 + [0]*PAUSE_FRAMES), True)
+        self.assertEqual([e["type"] for e in events], ["final"])
+        events = self.stream(pauses=False).feed(pcm([6000]*10 + [0]*END_FRAMES))
+        self.assertEqual([e["type"] for e in events], ["final"])
+
+    def test_forced_final_is_unchanged(self):
+        audio = pcm([6000]*MAX_FRAMES)
+        plain, paused = self.stream(False).feed(audio), self.stream().feed(audio)
+        self.assertEqual(plain, paused)
+        self.assertEqual(plain[-1]["type"], "final")
 
 
 class DecoderChoiceTests(unittest.TestCase):

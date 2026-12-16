@@ -1,0 +1,16 @@
+{"application": "aoba", "turns": [
+  {"id": "a01", "kind": "paraphrase", "parts": ["それではまず、簡単に自己紹介をお願いします。"], "expected": ["intro"]},
+  {"id": "a02", "kind": "none-ack", "parts": ["はい、ありがとうございます。"], "expected": []},
+  {"id": "a03", "kind": "paraphrase", "parts": ["現在の会社を辞めようと思われたきっかけは何でしょうか。"], "expected": ["leaving"]},
+  {"id": "a04", "kind": "none-ack", "parts": ["なるほど。"], "expected": []},
+  {"id": "a05", "kind": "negation", "parts": ["では、転職の理由ではなく、", 900, "当社を選んだ理由を教えてください。"], "expected": ["aoba-motivation"]},
+  {"id": "a06", "kind": "paraphrase", "parts": ["決済のシステムでは、", 700, "どのような開発をされたのですか。"], "expected": ["pay-overview"]},
+  {"id": "a07", "kind": "followup", "project": "決済基盤刷新", "parts": ["その中で、ご自身が担当された部分はどこですか。"], "expected": ["pay-role"]},
+  {"id": "a08", "kind": "followup", "project": "決済基盤刷新", "parts": ["そこで一番大変だったことは何ですか。"], "expected": ["pay-trouble"]},
+  {"id": "a09", "kind": "none-ack", "parts": ["それは大変でしたね。"], "expected": []},
+  {"id": "a10", "kind": "negation", "parts": ["決済の話ではなく、", 900, "在庫管理システムの方の成果を教えてください。"], "expected": ["inv-result"]},
+  {"id": "a11", "kind": "paraphrase", "parts": ["仕事の締め切りが重なったときは、どのように進めていますか。"], "expected": ["priority"]},
+  {"id": "a12", "kind": "none-material", "parts": ["大学ではどのような研究をされていましたか。"], "expected": []},
+  {"id": "a13", "kind": "specific", "parts": ["入社された場合、どのような形で活躍していただけそうですか。"], "expected": ["aoba-contribution"]},
+  {"id": "a14", "kind": "specific", "parts": ["最後に、", 700, "何か聞いておきたいことはありますか。"], "expected": ["aoba-questions"]}
+]}

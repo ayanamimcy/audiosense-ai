@@ -35,12 +35,16 @@ export function cardPhrasings(card: AnswerCard) {
 
 const FILLERS = /^(?:はい|ええ|うん|いえ|なるほど|そうですか|そうですね|そうなんですね|わかりました|分かりました|承知しました|了解です|ありがとうございます|ありがとうございました|えーと|えっと|あの|では|じゃあ|ですね|よろしくお願いします)/u;
 
+// 「それは大変でしたね」: a comment on the last answer, not a question. Must open with the reference,
+// because 「次は志望動機ですね」 does ask for something.
+const COMMENT = /^(?:確かに|やはり)?(?:それは|そこは|その).*(?:です|でした|ます|ました)よ?ね$/u;
+
 /** True for acknowledgements with nothing to answer, e.g. 「はい、なるほど。」 */
 export function isAcknowledgement(text: string) {
   let rest = text.normalize('NFKC').replace(/[\p{P}\p{S}\s]/gu, '');
   while (rest) {
     const next = rest.replace(FILLERS, '');
-    if (next === rest) return false;
+    if (next === rest) return COMMENT.test(rest);
     rest = next;
   }
   return true;

@@ -27,6 +27,7 @@ import { apiTokensRouter } from './routes/api-tokens.js';
 import { knowledgeRouter } from './routes/knowledge.js';
 import { associationsRouter } from './routes/associations.js';
 import { workspacesRouter } from './routes/workspaces.js';
+import { interviewRouter } from './routes/interview.js';
 
 declare global {
   namespace Express {
@@ -90,6 +91,7 @@ protectedApi.use(apiTokensRouter);
 protectedApi.use(knowledgeRouter);
 protectedApi.use(associationsRouter);
 protectedApi.use(workspacesRouter);
+if (config.interview.replay) protectedApi.use(interviewRouter);
 app.use('/api', protectedApi);
 
 // --- Error handler ---

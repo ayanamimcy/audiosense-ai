@@ -253,6 +253,22 @@ const debug = Object.freeze({
 });
 
 // ---------------------------------------------------------------------------
+// Interview assistant
+// ---------------------------------------------------------------------------
+
+const interview = Object.freeze({
+  // Development only: serves the fictional cards in evaluation/interview for replay tests.
+  replay: bool(process.env.INTERVIEW_REPLAY, false),
+  // Private cards for a replay live outside the repository.
+  replayCards: path.resolve(str(process.env.INTERVIEW_REPLAY_CARDS, 'evaluation/interview/cards.json')),
+  // Deliberately no fallback to LLM_*: cards are personal, so sending them to a
+  // general-purpose provider has to be configured explicitly.
+  llmBaseUrl: stripTrailingSlash(str(process.env.INTERVIEW_LLM_BASE_URL, '')),
+  llmApiKey: str(process.env.INTERVIEW_LLM_API_KEY, ''),
+  llmModel: str(process.env.INTERVIEW_LLM_MODEL, 'Qwen3-4B-Instruct-2507'),
+});
+
+// ---------------------------------------------------------------------------
 // Export
 // ---------------------------------------------------------------------------
 
@@ -270,6 +286,7 @@ const config = Object.freeze({
   azureOpenai,
   security,
   debug,
+  interview,
 });
 
 export default config;

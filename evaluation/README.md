@@ -9,6 +9,7 @@ setting or prompt change can be judged by numbers instead of impressions.
 | `npm run eval:asr -- --label <name> [--provider <id>]` | Transcription error rate (CER for ja/zh/ko, WER otherwise) and speed (real-time factor) | `results/asr/<name>.json` |
 | `npm run eval:retrieval -- --email <you> [--enhance]` | Whether search / Ask AI finds the right recording and moment, for FTS, vector and hybrid modes | `results/retrieval/<label>.json` |
 | `npm run eval:interview -- --python <python> [--set test]` | Whether the right prepared interview card is chosen, and none when nothing applies ([details](interview/README.md)) | `results/interview/<label>.json` |
+| `npm run eval:interview-replay -- --dir <dir> --email <you> --password <...>` | Delay from the end of a spoken question to the right card, through live captions ([details](interview/README.md#speech-to-card-replay--2026-12-16)) | `results/interview/<label>.json` |
 | `npm run eval:report` | Compares every run above | `reports/evaluation-report.md` |
 
 Metric code is in [`lib/evaluation/metrics.ts`](../lib/evaluation/metrics.ts) and is unit-tested.

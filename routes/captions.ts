@@ -16,7 +16,8 @@ export function attachCaptionProxy(server: Server) {
     const params = new URLSearchParams(req.url.slice('/api/captions'.length));
     const language = params.get('language') ?? 'auto';
     const target = params.get('target') ?? 'off';
-    if (!LANGUAGE_OPTIONS.some(item => item.value === language) || translationTarget(target, '') !== target) {
+    const mode = params.get('mode') ?? '';
+    if (!LANGUAGE_OPTIONS.some(item => item.value === language) || translationTarget(target, '') !== target || !['', 'interview'].includes(mode)) {
       return socket.destroy();
     }
     socket.on('error', () => socket.destroy());
@@ -29,7 +30,7 @@ export function attachCaptionProxy(server: Server) {
       if (!session || !config.localAudioEngine.enabled || socket.destroyed) return socket.destroy();
       gateway.handleUpgrade(req, socket, head, (client) => {
         client.on('error', () => client.terminate());
-        void relay(client, language, target).catch(() => client.close(1011, 'Caption runtime unavailable'));
+        void relay(client, language, target, mode).catch(() => client.close(1011, 'Caption runtime unavailable'));
       });
     } catch {
       socket.destroy();
@@ -37,11 +38,12 @@ export function attachCaptionProxy(server: Server) {
   });
 }
 
-async function relay(client: WebSocket, language: string, target: string) {
+async function relay(client: WebSocket, language: string, target: string, mode: string) {
   // Only the configured runtime receives microphone data. Never forward cookies.
   const url = new URL(config.localAudioEngine.baseUrl + '/ws/captions');
   url.searchParams.set('language', language);
   if (target !== 'off' && target !== language) url.searchParams.set('target', target);
+  if (mode) url.searchParams.set('mode', mode);
   if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Invalid runtime URL');
   if (['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
     await ensureLocalAudioRuntime();
