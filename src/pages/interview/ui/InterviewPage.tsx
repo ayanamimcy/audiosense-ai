@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { Download, MessageSquareText, Mic, MonitorUp, Square, Trash2 } from 'lucide-react';
+import { Download, MessageSquareText, Mic, MonitorUp, PictureInPicture2, Square, Trash2 } from 'lucide-react';
 import { useAppDataContext } from '@/app/providers/app-data-context';
 import { useAuthContext } from '@/features/auth';
 import { InterviewCapture, openMicrophone, shareMeeting, type Track } from '@/features/interview-live/model/capture';
 import { CaptionLink, type LinkSocket, type LinkStatus } from '@/features/interview-live/model/captionLink';
 import { RecentTrack } from '@/features/interview-live/model/recentTrack';
 import { StereoRecorder } from '@/features/interview-live/model/stereoRecorder';
+import { canFloat, FloatingWindow, openFloatingWindow } from '@/features/interview-live/ui/FloatingWindow';
 import { answerApi } from '@/features/interview-replay/model/answerApi';
 import { AnswerRequest, conversation, EMPTY_ANSWER } from '@/features/interview-replay/model/answerDraft';
 import { AnswerPanel, type Card } from '@/features/interview-replay/ui/AnswerPanel';
@@ -84,6 +85,7 @@ export default function InterviewPage() {
   const [file, setFile] = useState<RecordingFile | null>(null);
   const [fileUrl, setFileUrl] = useState('');
   const [downloaded, setDownloaded] = useState(false);
+  const [floating, setFloating] = useState<Window | null>(null);
   const session = useRef<Session | null>(null);
   const meters = useRef<Record<Track, HTMLMeterElement | null>>({ remote: null, self: null });
 
@@ -138,9 +140,12 @@ export default function InterviewPage() {
       event.preventDefault();
       draft();
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [live]);
+    const windows = floating ? [window, floating] : [window];
+    windows.forEach((item) => item.addEventListener('keydown', onKeyDown));
+    return () => windows.forEach((item) => item.removeEventListener('keydown', onKeyDown));
+  }, [live, floating]);
+
+  useEffect(() => () => floating?.close(), [floating]);
 
   function close() {
     const current = session.current;
@@ -216,6 +221,15 @@ export default function InterviewPage() {
     }
   }
 
+  async function float() {
+    if (floating) return setFloating(null);
+    try {
+      setFloating(await openFloatingWindow('Interview', () => setFloating(null)));
+    } catch {
+      setError('Could not open the floating window. Close any other floating video and try again.');
+    }
+  }
+
   async function stop() {
     const current = session.current;
     if (!current) return;
@@ -226,6 +240,7 @@ export default function InterviewPage() {
     setFile(recorded);
     await current.link.stop();
     close();
+    setFloating(null);
     setPhase('setup');
   }
 
@@ -251,6 +266,9 @@ export default function InterviewPage() {
     }
   }
 
+  // The question to answer: what the interviewer said last, and its translation.
+  const asked = lines.filter((line) => line.track !== 'self').sort((a, b) => a.endMs - b.endMs).at(-1);
+  const lostTracks = (['remote', 'self'] as const).filter((track) => ended[track]);
   const shown = [...lines].sort((a, b) => a.endMs - b.endMs).slice(-6);
 
   return (
@@ -288,6 +306,11 @@ export default function InterviewPage() {
           <div className="flex flex-wrap items-center gap-3">
             <button type="button" className={primaryButtonClassName} disabled={!live} onClick={draft}><MessageSquareText className="h-4 w-4" /> Draft an answer</button>
             <button type="button" className={secondaryButtonClassName} disabled={!live} onClick={() => void stop()}><Square className="h-4 w-4" /> End</button>
+            {canFloat() ? (
+              <button type="button" className={secondaryButtonClassName} aria-pressed={!!floating} disabled={!live} onClick={() => void float()}>
+                <PictureInPicture2 className="h-4 w-4" /> {floating ? 'Close floating window' : 'Float above the meeting'}
+              </button>
+            ) : null}
             <p className="text-sm tabular-nums text-stone-800">{session.current?.recorder ? 'Recording' : 'Not recording'} · {clock(seconds)}</p>
             <p role="status" className="text-sm text-stone-600">{phase === 'finishing' ? 'Finishing…' : CAPTION_STATUS[captions]}{captions === 'live' && !translated ? ' Translation unavailable.' : ''}</p>
           </div>
@@ -308,6 +331,27 @@ export default function InterviewPage() {
           </dl>
         </>
       )}
+
+      {floating && session.current ? (
+        <FloatingWindow target={floating}>
+          <div className="flex h-screen flex-col bg-canvas text-stone-900">
+            <header className="shrink-0 border-b border-stone-200 px-4 py-3">
+              <div className="flex items-center justify-between gap-3">
+                <button type="button" className={primaryButtonClassName} disabled={!live} onClick={draft}><MessageSquareText className="h-4 w-4" /> Draft an answer</button>
+                <p className="text-xs tabular-nums text-stone-600">{session.current.recorder ? 'Recording' : 'Not recording'} · {clock(seconds)}</p>
+              </div>
+              {captions !== 'live' ? <p role="status" className="mt-2 text-xs text-amber-800">{CAPTION_STATUS[captions]}</p> : null}
+              {/* Reconnecting needs the browser's own dialog, which only opens from the main page. */}
+              {lostTracks.length ? <p role="alert" className="mt-2 text-xs text-red-800">{lostTracks.map((track) => SPEAKER[track]).join(' and ')}: sound stopped. Reconnect in the main window.</p> : null}
+              {/* Fixed height with the newest words at the bottom, so the answer below never moves. */}
+              <div className="mt-2 flex h-24 flex-col justify-end overflow-hidden text-sm">
+                {asked ? <><p lang="ja" className="text-stone-800">{asked.text.slice(-90)}</p><p lang="zh-Hans" className="text-teal-800">{asked.translation?.slice(-60)}</p></> : <p className="text-stone-500">The interviewer’s words appear here.</p>}
+              </div>
+            </header>
+            <AnswerPanel className="min-h-0 flex-1 overflow-y-auto px-4 py-3" view={answer} cards={cards ?? []} opened={opened} onOpen={setOpened} />
+          </div>
+        </FloatingWindow>
+      ) : null}
 
       {file && fileUrl ? (
         <section aria-label="Recording" className="mt-6 rounded-xl border border-stone-200 p-5">

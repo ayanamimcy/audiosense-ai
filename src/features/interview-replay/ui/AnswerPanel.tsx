@@ -12,17 +12,18 @@ const NOTICES = {
   unclear: 'The question was not understood. Ask them to repeat it, or try again.',
 };
 
-export function AnswerPanel({ view, cards, opened, onOpen }: {
+export function AnswerPanel({ view, cards, opened, onOpen, className = 'min-h-48 rounded-xl border border-stone-200 p-5' }: {
   view: AnswerView;
   cards: Card[];
   opened: string | null;
   onOpen: (id: string | null) => void;
+  className?: string;
 }) {
   const { phase, heard, draft } = view;
   const card = cards.find((item) => item.id === opened);
   const candidates = relatedCards(view).flatMap((id) => cards.find((item) => item.id === id) ?? []);
   return (
-    <section aria-label="Draft answer" className="min-h-48 rounded-xl border border-stone-200 p-5">
+    <section aria-label="Draft answer" className={className}>
       <p role="status" className="text-xs font-medium text-stone-500">
         {{ idle: 'Press Space when the question ends.', listening: 'Listening again…', writing: 'Writing…', done: 'Draft', failed: '' }[phase]}
       </p>

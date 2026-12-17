@@ -190,6 +190,10 @@ a shared decoder. Only the interviewer gets previews and translation. Only the i
 30 seconds are recognized again, and the conversation names both speakers. The optional recording is
 one stereo file kept in the browser.
 
+"Float above the meeting" opens an always-on-top window (Document Picture-in-Picture, desktop Chrome)
+with the interviewer's last words, their translation, the draft and its cards. Space drafts an answer
+while that window or the main page has focus. Anyone you share your whole screen with can see it.
+
 220 s of the real interview, cut into two tracks by hand, first 20 s excluded. Lag behind `endMs`,
 p50 / p95 ms:
 
