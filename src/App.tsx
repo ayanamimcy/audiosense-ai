@@ -19,6 +19,7 @@ const KnowledgeBase = lazy(() =>
 const SettingsPage = lazy(() =>
   import('@/pages/settings/ui/SettingsPage').then((m) => ({ default: m.SettingsPage })),
 );
+const InterviewPage = lazy(() => import('@/pages/interview/ui/InterviewPage'));
 const InterviewReplayPage = lazy(() => import('@/pages/interview-replay/ui/InterviewReplayPage'));
 
 function RouteFallback() {
@@ -167,7 +168,8 @@ function AuthenticatedApp() {
               path="/knowledge"
               element={<KnowledgeBase onSelectTask={handleSelectKnowledgeTask} />}
             />
-            {/* Not linked from the navigation: a measurement tool, served only with INTERVIEW_REPLAY=true. */}
+            {/* Not linked from the navigation while cards come from a file (INTERVIEW_REPLAY=true). */}
+            <Route path="/interview" element={<InterviewPage />} />
             <Route path="/interview-replay" element={<InterviewReplayPage />} />
             <Route path="/upload" element={<OpenNewRecordingRoute mode="upload" />} />
             <Route path="/record" element={<OpenNewRecordingRoute mode="record" />} />

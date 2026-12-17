@@ -151,7 +151,7 @@ def open_decoder(config: RuntimeConfig, language="auto"):
 
 
 class Captions:
-    def __init__(self, vad, decode, *, previews=True, pauses=False):
+    def __init__(self, vad, decode, *, previews=True, pauses=False, first_id=0, id_step=1):
         # Regular previews stop with the voice, so the last words may be missing until the
         # final. With `pauses`, every short pause also reports the text up to that point.
         self.pauses = pauses
@@ -165,7 +165,8 @@ class Captions:
         self.preroll = deque(maxlen=6)
         self.frames = []
         self.voiced = self.quiet = self.elapsed = self.last_preview = 0
-        self.index = 0
+        self.index = first_id
+        self.id_step = id_step
 
     def _caption(self, events, final):
         lang, text = self.decode(np.concatenate(self.frames), final)
@@ -173,7 +174,7 @@ class Captions:
             previous = self.prefix
             if previous["language"] != lang and text:
                 events.append(previous)
-                self.index += 1
+                self.index += self.id_step
                 self.prefix = None
                 self.prefix_frames = 0
             else:
@@ -197,10 +198,10 @@ class Captions:
     def _finish(self, events):
         if self.voiced >= 5:
             events.append(self._caption(events, True))
-            self.index += 1
+            self.index += self.id_step
         elif self.prefix:
             events.append(self.prefix)
-            self.index += 1
+            self.index += self.id_step
         self.prefix = None
         self.prefix_frames = 0
         self.frames.clear()
@@ -252,3 +253,25 @@ class Captions:
         if stop and self.frames:
             self._finish(events)
         return events
+
+
+class DualCaptions:
+    """Stereo PCM: the interviewer on the left, the user on the right, on one shared decoder.
+
+    The user only gets final captions. They are context for follow-up questions, so they must
+    not delay the interviewer more than needed. Caption ids are unique across both tracks.
+    """
+
+    def __init__(self, make_vad, decode):
+        self.tracks = {
+            "remote": Captions(make_vad(), decode, id_step=2),
+            "self": Captions(make_vad(), decode, previews=False, first_id=1, id_step=2),
+        }
+
+    def feed(self, pcm: bytes, stop=False):
+        samples = np.frombuffer(pcm, dtype="<i2").reshape(-1, 2)
+        return [
+            {**event, "track": track}
+            for channel, (track, stream) in enumerate(self.tracks.items())
+            for event in stream.feed(samples[:, channel].tobytes(), stop)
+        ]

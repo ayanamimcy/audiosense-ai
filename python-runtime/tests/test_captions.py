@@ -6,7 +6,7 @@ from unittest import mock
 
 from local_audio_runtime import captions
 from local_audio_runtime.captions import (
-    Captions, END_FRAMES, FRAME, MAX_FRAMES, PAUSE_FRAMES, SWITCH_PAUSE, choose_language, open_decoder,
+    Captions, DualCaptions, END_FRAMES, FRAME, MAX_FRAMES, PAUSE_FRAMES, SWITCH_PAUSE, choose_language, open_decoder,
 )
 
 
@@ -113,6 +113,26 @@ class PauseTests(unittest.TestCase):
         plain, paused = self.stream(False).feed(audio), self.stream().feed(audio)
         self.assertEqual(plain, paused)
         self.assertEqual(plain[-1]["type"], "final")
+
+
+class DualTests(unittest.TestCase):
+    def test_tracks_are_separate_share_a_clock_and_never_share_an_id(self):
+        decode = mock.Mock(side_effect=lambda audio, final: ("ja", "final" if final else "draft"), language="ja")
+        stream = DualCaptions(lambda: lambda frame: float(abs(frame[0]) > 0.1), decode)
+
+        def stereo(left, right):
+            pair = [np.frombuffer(pcm(side), dtype="<i2") for side in (left, right)]
+            return np.stack(pair, axis=1).tobytes()
+
+        # The user starts answering while the interviewer is still speaking.
+        remote = [6000]*40 + [0]*100
+        own = [0]*30 + [6000]*40 + [0]*70
+        events = stream.feed(stereo(remote, own)) + stream.feed(stereo([6000]*10, [0]*10), True)
+        finals = [(e["track"], e["id"], e["endMs"] // 32) for e in events if e["type"] == "final"]
+        self.assertEqual(sorted(finals, key=lambda item: item[2]), [
+            ("remote", 0, 40 + END_FRAMES), ("self", 1, 70 + END_FRAMES), ("remote", 2, 150),
+        ])
+        self.assertTrue(all(e["track"] == "remote" for e in events if e["type"] == "partial"))
 
 
 class DecoderChoiceTests(unittest.TestCase):

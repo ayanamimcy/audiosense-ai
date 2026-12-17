@@ -509,7 +509,7 @@ def _log_recognizer_failure(task: asyncio.Task) -> None:
 
 @app.websocket("/ws/captions")
 async def captions_socket(websocket: WebSocket) -> None:
-    from .captions import Captions, StreamingVad, open_decoder
+    from .captions import Captions, DualCaptions, StreamingVad, open_decoder
     from .caption_translation import LANGUAGES, open_translation
     from .question_recognition import QuestionRecognizer
 
@@ -519,6 +519,8 @@ async def captions_socket(websocket: WebSocket) -> None:
     language = websocket.query_params.get("language", "auto")
     target = websocket.query_params.get("target", "off")
     mode = websocket.query_params.get("mode")
+    dual = websocket.query_params.get("tracks") == "2"
+    frame_bytes = 4 if dual else 2
     if language not in (*LANGUAGES, "auto") or target not in (*LANGUAGES, "off"):
         await websocket.close(code=1008, reason="Unsupported language")
         return
@@ -530,7 +532,10 @@ async def captions_socket(websocket: WebSocket) -> None:
         try:
             await asyncio.to_thread(manager.release_models)
             decoder = await asyncio.to_thread(open_decoder, config, language)
-            stream = Captions(await asyncio.to_thread(StreamingVad), decoder, pauses=mode == "interview")
+            if dual:
+                stream = await asyncio.to_thread(DualCaptions, StreamingVad, decoder)
+            else:
+                stream = Captions(await asyncio.to_thread(StreamingVad), decoder, pauses=mode == "interview")
             if target not in ("off", language):
                 translations = open_translation(config.device, websocket.send_json, target)
             if mode == "answer":
@@ -543,12 +548,12 @@ async def captions_socket(websocket: WebSocket) -> None:
                     return
                 stop = message.get("text") == "stop"
                 pcm = message.get("bytes", b"")
-                if not stop and (not pcm or len(pcm) > 32000 or len(pcm) % 2):
-                    await websocket.close(code=1003, reason="Expected mono 16 kHz PCM16")
+                if not stop and (not pcm or len(pcm) > 32000 or len(pcm) % frame_bytes):
+                    await websocket.close(code=1003, reason="Expected 16 kHz PCM16")
                     return
                 for event in await asyncio.to_thread(stream.feed, pcm, stop):
                     await websocket.send_json(event)
-                    if translations:
+                    if translations and event.get("track") != "self":
                         await translations.submit(event)
                 if stop:
                     if translations:

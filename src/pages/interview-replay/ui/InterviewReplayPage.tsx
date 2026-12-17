@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Download, MessageSquareText, Play, Square } from 'lucide-react';
-import { AnswerRequest, conversation, EMPTY_ANSWER, recentAudio, type AnswerApi } from '@/features/interview-replay/model/answerDraft';
+import { AnswerRequest, conversation, EMPTY_ANSWER, recentAudio } from '@/features/interview-replay/model/answerDraft';
+import { answerApi } from '@/features/interview-replay/model/answerApi';
 import type { CaptionSocket } from '@/features/interview-replay/model/captionReplay';
 import { scoreTurns, summarize, type Scenario, type TurnResult } from '@/features/interview-replay/model/metrics';
 import type { CardView, Suggest, Suggestion } from '@/features/interview-replay/model/questionTracker';
@@ -10,7 +11,7 @@ import { apiFetch, apiJson } from '@/shared/api/base';
 import { cn } from '@/shared/lib/cn';
 import { consumeSseStream } from '@/shared/lib/sse-stream';
 import { Field, inputClassName, primaryButtonClassName, secondaryButtonClassName, SectionHeading, ToggleRow } from '@/shared/ui/form';
-import { AnswerPanel, type Card } from './AnswerPanel';
+import { AnswerPanel, type Card } from '@/features/interview-replay/ui/AnswerPanel';
 
 const RATE = 16000;
 const NO_CARD: CardView = { card: null, tentative: false, candidates: [], manual: null };
@@ -46,30 +47,6 @@ function suggestFor(application: string): Suggest {
       onDone: (value) => { result = value; },
     });
     return result;
-  };
-}
-
-function answerApi(application: string): AnswerApi {
-  return {
-    async recognize(audio, signal) {
-      const response = await apiFetch('/api/interview/recognize', {
-        method: 'POST', signal, headers: { 'Content-Type': 'application/octet-stream' }, body: new Uint8Array(audio.buffer, audio.byteOffset, audio.byteLength) as BodyInit,
-      });
-      if (!response.ok) throw new Error('Recognition failed');
-      return ((await response.json()) as { text: string }).text;
-    },
-    async write(input, handlers, signal) {
-      const response = await apiFetch('/api/interview/answer', {
-        method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...input, application }),
-      });
-      if (!response.ok) throw new Error('Answer failed');
-      let done = false;
-      await consumeSseStream(response, {
-        onDelta: (value) => (value.cards ? handlers.onCandidates(value.cards) : handlers.onText(value.text)),
-        onDone: () => { done = true; },
-      });
-      if (!done) throw new Error('Answer stopped early');
-    },
   };
 }
 

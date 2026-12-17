@@ -33,9 +33,15 @@ export function recentAudio(pcm: Int16Array, atMs: number) {
   return pcm.slice(Math.max(0, end - WINDOW_SECONDS * RATE), end);
 }
 
-/** Final captions, oldest first. */
-export function conversation(lines: readonly { type: string; text: string }[]) {
-  return lines.filter((line) => line.type === 'final' && line.text).map((line) => line.text).join('\n').slice(-MAX_CONTEXT_CHARS);
+const SPEAKERS = { remote: '面接官: ', self: '候補者: ' };
+
+/** Final captions in speaking order. Captions from separate tracks name the speaker. */
+export function conversation(lines: readonly { type: string; text: string; endMs?: number; track?: 'remote' | 'self' }[]) {
+  return lines
+    .filter((line) => line.type === 'final' && line.text)
+    .sort((a, b) => (a.endMs ?? 0) - (b.endMs ?? 0))
+    .map((line) => (line.track ? SPEAKERS[line.track] : '') + line.text)
+    .join('\n').slice(-MAX_CONTEXT_CHARS);
 }
 
 /**

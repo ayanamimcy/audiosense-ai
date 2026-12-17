@@ -180,3 +180,26 @@ Limits: one interview, labelled and judged by the author. The 60-character searc
 from the draft and the rule to prefer prepared answers were all chosen on these questions. Both
 speakers were on one track without speaker labels. A source shows where a point claims to come from;
 it does not prove the point says the same thing.
+
+## Live interviews · 2026-12-16
+
+`/interview` runs the same flow on a live meeting. The browser shares the sound of a meeting tab,
+window or screen and opens the microphone. Both leave as one stereo stream on one audio clock:
+interviewer left, user right. The runtime (`mode=answer&tracks=2`) keeps separate voice detection on
+a shared decoder. Only the interviewer gets previews and translation. Only the interviewer's last
+30 seconds are recognized again, and the conversation names both speakers. The optional recording is
+one stereo file kept in the browser.
+
+220 s of the real interview, cut into two tracks by hand, first 20 s excluded. Lag behind `endMs`,
+p50 / p95 ms:
+
+| | One track | Two tracks |
+|---|---:|---:|
+| Interviewer previews (32) | 141 / 257 | 129 / 253 |
+| Interviewer translation (16) | 320 / 525 | 581 / 1127 |
+| Interviewer finals (2) | 230 / 230 | 232 / 232 |
+| User finals (8) | — | 323 / 443 |
+
+One run each, with too few finals to judge the tail. Checked in headless Chromium with the meeting
+sound injected, so the real share dialog, macOS permissions, echo without headphones and a full-length
+interview are untested.
