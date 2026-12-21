@@ -25,6 +25,21 @@ final class MenuApp: NSObject, NSApplicationDelegate {
             entry.target = self
         }
         item.menu = menu
+        // A menu bar app has no visible main menu, but text fields still take ⌘C, ⌘V and the rest from it.
+        let edit = NSMenu(title:"编辑")
+        edit.addItem(withTitle:"撤销",action:Selector(("undo:")),keyEquivalent:"z")
+        edit.addItem(withTitle:"重做",action:Selector(("redo:")),keyEquivalent:"z").keyEquivalentModifierMask = [.command,.shift]
+        edit.addItem(.separator())
+        edit.addItem(withTitle:"剪切",action:#selector(NSText.cut(_:)),keyEquivalent:"x")
+        edit.addItem(withTitle:"复制",action:#selector(NSText.copy(_:)),keyEquivalent:"c")
+        edit.addItem(withTitle:"粘贴",action:#selector(NSText.paste(_:)),keyEquivalent:"v")
+        edit.addItem(withTitle:"全选",action:#selector(NSText.selectAll(_:)),keyEquivalent:"a")
+        let editItem = NSMenuItem()
+        editItem.submenu = edit
+        let bar = NSMenu()
+        bar.addItem(NSMenuItem())
+        bar.addItem(editItem)
+        NSApp.mainMenu = bar
         settings.title = "AudioSense Interview"
         settings.isReleasedWhenClosed = false
         let form = NSHostingController(rootView:SettingsView(model:model))
