@@ -256,11 +256,12 @@ const debug = Object.freeze({
 // Interview assistant
 // ---------------------------------------------------------------------------
 
+const interviewModel = str(process.env.INTERVIEW_ANSWER_MODEL, 'gpt-6.2-sol');
 const interview = Object.freeze({
   // Development only: serves the fictional cards in evaluation/interview for replay tests.
   replay: bool(process.env.INTERVIEW_REPLAY, false),
-  // Private cards for a replay live outside the repository.
-  replayCards: path.resolve(str(process.env.INTERVIEW_REPLAY_CARDS, 'evaluation/interview/cards.json')),
+  // Only the bundled fictional fixtures may be shared across accounts.
+  replayCards: path.resolve('evaluation/interview/cards.json'),
   // Deliberately no fallback to LLM_*: cards are personal, so sending them to a
   // general-purpose provider has to be configured explicitly.
   llmBaseUrl: stripTrailingSlash(str(process.env.INTERVIEW_LLM_BASE_URL, '')),
@@ -269,9 +270,9 @@ const interview = Object.freeze({
   // Writes answers on request. It receives the conversation and the cards in full.
   answerBaseUrl: stripTrailingSlash(str(process.env.INTERVIEW_ANSWER_BASE_URL, '')),
   answerApiKey: str(process.env.INTERVIEW_ANSWER_API_KEY, ''),
-  answerModel: str(process.env.INTERVIEW_ANSWER_MODEL, ''),
+  answerModel: interviewModel,
   // Sent only when set; not every model accepts it.
-  answerReasoningEffort: str(process.env.INTERVIEW_ANSWER_REASONING_EFFORT, ''),
+  answerReasoningEffort: process.env.INTERVIEW_ANSWER_REASONING_EFFORT?.trim() ?? (interviewModel === 'gpt-6.2-sol' ? 'low' : ''),
 });
 
 // ---------------------------------------------------------------------------

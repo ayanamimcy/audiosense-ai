@@ -1,3 +1,7 @@
+import { TryQuestion } from './TryQuestion';
+import { Startup } from '@/features/interview-live/model/startup';
+import { ProfileEditor } from './ProfileEditor';
+import { personalCards, type LiveScope, type SavedProfile } from '../../../../lib/shared/interview-profile';
 import { useEffect, useRef, useState } from 'react';
 import { Download, MessageSquareText, Mic, MonitorUp, PictureInPicture2, Square, Trash2 } from 'lucide-react';
 import { useAppDataContext } from '@/app/providers/app-data-context';
@@ -13,7 +17,7 @@ import { AnswerPanel, type Card } from '@/features/interview-replay/ui/AnswerPan
 import { updateLines, type CaptionLine } from '@/features/new-recording/ui/captionLines';
 import { removeBackup, type RecordingFile } from '@/features/new-recording/ui/recordingBackup';
 import { RECORDING_NAVIGATION_EVENT } from '@/features/recording-draft/model/recording-draft-context';
-import { apiJson } from '@/shared/api/base';
+import { apiFetch, apiJson } from '@/shared/api/base';
 import { cn } from '@/shared/lib/cn';
 import { Field, inputClassName, primaryButtonClassName, secondaryButtonClassName, SectionHeading, ToggleRow } from '@/shared/ui/form';
 
@@ -24,6 +28,7 @@ const CAPTION_STATUS: Record<LinkStatus, string> = {
 const AUDIBLE = 0.01;
 
 interface Session {
+  scope: LiveScope;
   capture: InterviewCapture;
   link: CaptionLink;
   recorder: StereoRecorder | null;
@@ -47,10 +52,16 @@ function keepScreenOn() {
   return () => { abort.abort(); void lock?.release(); };
 }
 
-function openCaptions() {
+function releaseScope(scope: LiveScope) {
+  void apiFetch('/api/interview/session', {
+    method: 'DELETE', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(scope),
+  }).catch(() => {});
+}
+
+function openCaptions(scope: LiveScope) {
   const url = new URL('/api/captions', window.location.href);
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-  url.search = new URLSearchParams({ language: 'ja', target: 'zh', mode: 'answer', tracks: '2' }).toString();
+  url.search = new URLSearchParams({ language: 'ja', target: 'zh', mode: 'answer', tracks: '2', ...scope }).toString();
   return new WebSocket(url) as unknown as LinkSocket;
 }
 
@@ -67,11 +78,25 @@ function explain(error: unknown) {
 export default function InterviewPage() {
   const { currentUser } = useAuthContext();
   const { currentWorkspaceId } = useAppDataContext();
-  const [cards, setCards] = useState<Card[] | null>(null);
-  const [application, setApplication] = useState('');
+  if (!currentWorkspaceId) return null;
+  return <WorkspaceInterview key={JSON.stringify([currentUser.id, currentWorkspaceId])} currentWorkspaceId={currentWorkspaceId} />;
+}
+
+function WorkspaceInterview({ currentWorkspaceId }: { currentWorkspaceId: string }) {
+  const { currentUser } = useAuthContext();
+  const startup = useRef<Startup | null>(null);
+  const [profiles, setProfiles] = useState<SavedProfile[] | null>(null);
+  const [selected, setSelected] = useState('');
+  const [editor, setEditor] = useState<'new' | 'edit' | null>(null);
+  const profile = profiles?.find(row => row.id === selected);
+  const application = profile?.name ?? '';
+  const cards: Card[] = profile ? personalCards(profile) : [];
   const [microphones, setMicrophones] = useState<MediaDeviceInfo[]>([]);
   const [microphone, setMicrophone] = useState('');
-  const [record, setRecord] = useState(true);
+  const [searchNotice, setSearchNotice] = useState('');
+  const [provider, setProvider] = useState<{ host: string | null; model: string }>();
+  const [generate, setGenerate] = useState(false);
+  const [record, setRecord] = useState(false);
   const [phase, setPhase] = useState<'setup' | 'starting' | 'live' | 'finishing'>('setup');
   const [error, setError] = useState('');
   const [captions, setCaptions] = useState<LinkStatus>('stopped');
@@ -89,15 +114,30 @@ export default function InterviewPage() {
   const session = useRef<Session | null>(null);
   const meters = useRef<Record<Track, HTMLMeterElement | null>>({ remote: null, self: null });
 
-  const applications = [...new Set((cards ?? []).flatMap((item) => item.application ?? []))];
+  useEffect(() => {
+    setSearchNotice('');
+    if (!profile) return;
+    const { id, workspaceId, revision } = profile;
+    const abort = new AbortController();
+    void apiJson<{ ready: boolean }>('/api/interview/prepare', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, workspaceId, revision }), signal: abort.signal,
+    }).then(({ ready }) => {
+      if (!ready && !abort.signal.aborted) setSearchNotice('Using keyword search. Local embeddings are unavailable.');
+    }).catch(() => {
+      if (!abort.signal.aborted) setSearchNotice('Could not prepare cards. Check your connection or reload the application.');
+    });
+    return () => abort.abort();
+  }, [profile]);
   const live = phase === 'live';
   const unsaved = phase !== 'setup' || (!!file && !downloaded);
 
   useEffect(() => {
-    apiJson<{ cards: Card[] }>('/api/interview/replay')
+    void apiJson<{host: string | null; model: string}>('/api/interview/config').then(setProvider).catch(() => {});
+    apiJson<SavedProfile[]>('/api/interview/profiles?workspaceId=' + encodeURIComponent(currentWorkspaceId))
       .then((value) => {
-        setCards(value.cards);
-        setApplication(value.cards.find((item) => item.application)?.application ?? '');
+        setProfiles(value);
+        setSelected(value[0]?.id ?? '');
       })
       .catch(() => setError('The interview assistant is not available. Start the app with INTERVIEW_REPLAY=true and the local runtime running.'));
     const list = () => navigator.mediaDevices?.enumerateDevices()
@@ -148,11 +188,14 @@ export default function InterviewPage() {
   useEffect(() => () => floating?.close(), [floating]);
 
   function close() {
+    startup.current?.cancel();
+    startup.current = null;
     const current = session.current;
     session.current = null;
     if (!current) return;
     current.answers.cancel();
     current.link.dispose();
+    releaseScope(current.scope);
     void current.recorder?.stop();
     current.capture.close();
     current.releaseScreen();
@@ -166,19 +209,27 @@ export default function InterviewPage() {
   }
 
   async function start() {
-    const streams: Partial<Record<Track, MediaStream>> = {};
+    if (!profile || startup.current || session.current) return;
+    const pending = new Startup();
+    startup.current = pending;
+    const release = (stream: MediaStream) => stream.getTracks().forEach(track => track.stop());
     setError('');
     setPhase('starting');
     try {
       if (!navigator.mediaDevices?.getDisplayMedia) throw new Error('Sharing sound needs desktop Chrome over HTTPS or localhost.');
       // First: the share dialog needs the click that started this.
-      streams.remote = await shareMeeting();
-      streams.self = await openMicrophone(microphone);
+      const meeting = pending.own(await shareMeeting(), release);
+      const self = pending.own(await openMicrophone(microphone), release);
+      const { id, revision, workspaceId } = profile;
+      const scope = pending.own(await apiJson<LiveScope>('/api/interview/session', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, revision, workspaceId }),
+      }), releaseScope);
       const remote = new RecentTrack(0);
       const heard = { remote: false, self: false };
       let packets = 0;
       let link: CaptionLink | null = null;
-      const capture = await InterviewCapture.open(streams as Record<Track, MediaStream>, {
+      const capture = pending.own(await InterviewCapture.open({ remote: meeting, self }, {
         onPacket(stereo, peaks) {
           remote.push(stereo);
           link?.push(stereo);
@@ -192,14 +243,14 @@ export default function InterviewPage() {
           });
         },
         onEnded: (track) => setEnded((previous) => ({ ...previous, [track]: true })),
-      });
+      }), item => item.close());
       setLines([]);
       setSeconds(0);
       setAudible({ remote: false, self: false });
       setEnded({ remote: false, self: false });
       setAnswer(EMPTY_ANSWER);
       setOpened(null);
-      link = new CaptionLink(openCaptions, (event) => {
+      link = pending.own(new CaptionLink(() => openCaptions(scope), (event) => {
         const current = session.current;
         if (!current) return;
         current.lines = updateLines(current.lines, event);
@@ -207,15 +258,20 @@ export default function InterviewPage() {
       }, (status, withTranslation) => {
         setCaptions(status);
         if (status === 'live') setTranslated(withTranslation);
-      });
+      }), item => item.dispose());
       session.current = {
-        capture, link, remote, lines: [], releaseScreen: keepScreenOn(),
-        answers: new AnswerRequest(answerApi(application), new Set(cards!.map((item) => item.id)), setAnswer),
+        scope,
+        capture, link, remote, lines: [], releaseScreen: pending.own(keepScreenOn(), release => release()),
+        answers: new AnswerRequest(answerApi(application, scope, generate), new Set(cards.map((item) => item.id)), setAnswer),
         recorder: record ? new StereoRecorder(capture.recording, JSON.stringify([currentUser.id, currentWorkspaceId]), setError) : null,
       };
+      pending.commit();
+      startup.current = null;
       setPhase('live');
     } catch (cause) {
-      Object.values(streams).forEach((stream) => stream.getTracks().forEach((track) => track.stop()));
+      pending.cancel();
+      if (startup.current !== pending) return;
+      startup.current = null;
       setError(explain(cause));
       setPhase('setup');
     }
@@ -245,9 +301,11 @@ export default function InterviewPage() {
   }
 
   async function reopen(track: Track) {
+    const original = session.current;
+    if (!original) return;
     try {
       const stream = track === 'remote' ? await shareMeeting() : await openMicrophone(microphone);
-      if (!session.current) return stream.getTracks().forEach((item) => item.stop());
+      if (session.current !== original) return stream.getTracks().forEach((item) => item.stop());
       session.current.capture.replace(track, stream);
       setEnded((previous) => ({ ...previous, [track]: false }));
       setError('');
@@ -273,16 +331,28 @@ export default function InterviewPage() {
 
   return (
     <div className="mx-auto w-full max-w-6xl px-5 py-8 sm:px-10">
-      <SectionHeading title="Interview" description="Captions both sides and drafts an answer when you ask. Sound stays on your server. Drafting sends recent text and your cards to the configured model." />
+      <SectionHeading title="Interview" description="Audio goes to the caption server. Press Space after a question to see a draft and matching source cards." />
+      {searchNotice && <p role="status" className="text-sm text-amber-800">{searchNotice}</p>}
       {error ? <p role="alert" className="mb-4 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-800">{error}</p> : null}
 
       {phase === 'setup' || phase === 'starting' ? (
         <>
-          <fieldset disabled={phase !== 'setup' || !cards} className="grid gap-4 sm:grid-cols-2">
+          {editor && <ProfileEditor initial={editor === 'edit' ? profile : undefined} workspaceId={currentWorkspaceId} onFinish={saved => {
+            setEditor(null);
+            if (saved === undefined) return;
+            const rows = (profiles ?? []).filter(p => p.id !== (saved?.id ?? selected));
+            setProfiles(saved ? [saved, ...rows] : rows);
+            setSelected(saved?.id ?? rows[0]?.id ?? '');
+          }} />}
+          <fieldset disabled={phase !== 'setup' || !profiles || !!editor} className="grid gap-4 sm:grid-cols-2">
             <Field label="Application">
-              <select className={inputClassName} value={application} onChange={(event) => setApplication(event.target.value)}>
-                {applications.map((name) => <option key={name} value={name}>{name}</option>)}
+              <select className={inputClassName} value={selected} onChange={event => setSelected(event.target.value)}>
+                {profiles?.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
               </select>
+              <div className="mt-2 flex gap-3 text-sm text-teal-800">
+                <button onClick={() => setEditor('new')}>Add application</button>
+                {profile && <button onClick={() => setEditor('edit')}>Edit materials</button>}
+              </div>
             </Field>
             <Field label="Your microphone" hint="Use headphones, or the interviewer is also heard in your track.">
               <select className={inputClassName} value={microphone} onChange={(event) => setMicrophone(event.target.value)}>
@@ -291,11 +361,16 @@ export default function InterviewPage() {
               </select>
             </Field>
             <div className="sm:col-span-2">
-              <ToggleRow label="Record both sides" description="Only if everyone has agreed. Saved in this browser until you download or delete it." checked={record} onChange={setRecord} disabled={phase !== 'setup' || !cards} />
+              <ToggleRow label={provider?.host ? 'Draft with ' + provider.model : 'Drafting unavailable · local card search only'}
+                description={provider?.host ? 'On request, send recent conversation, résumé, job description and prepared answers to ' + provider.host + '. Audio stays on the caption server.' : 'Set INTERVIEW_ANSWER_BASE_URL on the server to enable streaming drafts.'}
+                checked={generate} onChange={setGenerate} disabled={!provider?.host || phase !== 'setup'} />
+              <ToggleRow label="Record both sides" description="Only if everyone has agreed. Saved in this browser until you download or delete it." checked={record} onChange={setRecord} disabled={phase !== 'setup' || !profile} />
             </div>
           </fieldset>
+          {profile && !editor && phase === 'setup' && <TryQuestion key={profile.revision + String(generate)}
+            profile={profile} cards={cards} generate={generate} release={releaseScope} />}
           <div className="mt-4 flex flex-wrap items-center gap-3">
-            <button type="button" className={primaryButtonClassName} disabled={phase !== 'setup' || !application || (!!file && !downloaded)} onClick={() => void start()}>
+            <button type="button" className={primaryButtonClassName} disabled={phase !== 'setup' || !!editor || !application || (!!file && !downloaded)} onClick={() => void start()}>
               <MonitorUp className="h-4 w-4" /> Choose the meeting and start
             </button>
             <p className="text-sm text-stone-600">In the dialog, pick the meeting tab, or the window or screen of a meeting app, and turn on audio.</p>
@@ -304,7 +379,7 @@ export default function InterviewPage() {
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-3">
-            <button type="button" className={primaryButtonClassName} disabled={!live} onClick={draft}><MessageSquareText className="h-4 w-4" /> Draft an answer</button>
+            <button type="button" className={primaryButtonClassName} disabled={!live} onClick={draft}><MessageSquareText className="h-4 w-4" /> {generate ? 'Draft an answer' : 'Find talking points'}</button>
             <button type="button" className={secondaryButtonClassName} disabled={!live} onClick={() => void stop()}><Square className="h-4 w-4" /> End</button>
             {canFloat() ? (
               <button type="button" className={secondaryButtonClassName} aria-pressed={!!floating} disabled={!live} onClick={() => void float()}>
@@ -337,7 +412,7 @@ export default function InterviewPage() {
           <div className="flex h-screen flex-col bg-canvas text-stone-900">
             <header className="shrink-0 border-b border-stone-200 px-4 py-3">
               <div className="flex items-center justify-between gap-3">
-                <button type="button" className={primaryButtonClassName} disabled={!live} onClick={draft}><MessageSquareText className="h-4 w-4" /> Draft an answer</button>
+                <button type="button" className={primaryButtonClassName} disabled={!live} onClick={draft}><MessageSquareText className="h-4 w-4" /> {generate ? 'Draft an answer' : 'Find talking points'}</button>
                 <p className="text-xs tabular-nums text-stone-600">{session.current.recorder ? 'Recording' : 'Not recording'} · {clock(seconds)}</p>
               </div>
               {captions !== 'live' ? <p role="status" className="mt-2 text-xs text-amber-800">{CAPTION_STATUS[captions]}</p> : null}

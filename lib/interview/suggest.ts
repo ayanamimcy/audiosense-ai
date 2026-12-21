@@ -1,7 +1,8 @@
+import { createHash } from 'node:crypto';
 import config from '../config.js';
 import logger from '../shared/logger.js';
 import {
-  buildSelectionMessages, cardPhrasings, fuseCandidates, isAcknowledgement, lacksReferent,
+  buildSelectionMessages, projectEvidence, cardPhrasings, fuseCandidates, isAcknowledgement, lacksReferent,
   parseSelection, rankByKeyword, rankByVector, retrievalText, type AnswerCard, type QuestionContext,
 } from './matching.js';
 
@@ -37,27 +38,30 @@ async function embed(texts: string[], kind: 'query' | 'document', signal: AbortS
   return ((await response.json()) as { vectors: number[][] }).vectors;
 }
 
-// Keyed by the text itself, so an edited card is embedded again and scopes cannot mix.
+// Do not retain private source text as process-wide map keys.
+function vectorKey(text: string) {
+  return createHash('sha256').update(text).digest('hex');
+}
 const vectorCache = new Map<string, number[]>();
 const MAX_CACHED_VECTORS = 5000;
 
 /** Embeds cards ahead of the first question; loading the model can take several seconds. */
 export async function prepareCards(cards: readonly AnswerCard[], timeoutMs = 60_000) {
-  const missing = [...new Set(cards.flatMap(cardPhrasings))].filter((text) => !vectorCache.has(text));
+  const missing = [...new Set(cards.flatMap(cardPhrasings))].filter((text) => !vectorCache.has(vectorKey(text)));
   if (vectorCache.size + missing.length > MAX_CACHED_VECTORS) vectorCache.clear();
   for (let offset = 0; offset < missing.length; offset += 64) {
     const batch = missing.slice(offset, offset + 64);
     const vectors = await embed(batch, 'document', AbortSignal.timeout(timeoutMs));
-    batch.forEach((text, index) => vectorCache.set(text, vectors[index]));
+    batch.forEach((text, index) => vectorCache.set(vectorKey(text), vectors[index]));
   }
 }
 
 async function rankVectors(text: string, cards: readonly AnswerCard[], signal: AbortSignal) {
-  if (cards.some((card) => cardPhrasings(card).some((phrase) => !vectorCache.has(phrase)))) {
+  if (cards.some((card) => cardPhrasings(card).some((phrase) => !vectorCache.has(vectorKey(phrase))))) {
     throw new Error('Cards are not prepared');
   }
   const [query] = await embed([text], 'query', AbortSignal.any([signal, AbortSignal.timeout(EMBEDDING_TIMEOUT_MS)]));
-  return rankByVector(query, cards, cards.map((card) => cardPhrasings(card).map((phrase) => vectorCache.get(phrase)!)));
+  return rankByVector(query, cards, cards.map((card) => cardPhrasings(card).map((phrase) => vectorCache.get(vectorKey(phrase))!)));
 }
 
 async function select(question: string, candidates: AnswerCard[], context: QuestionContext, signal: AbortSignal) {
@@ -79,13 +83,15 @@ async function select(question: string, candidates: AnswerCard[], context: Quest
 
 /** Cards closest to the text, best first, without asking a model to choose. */
 export async function findCards(text: string, cards: readonly AnswerCard[], signal: AbortSignal): Promise<Candidates> {
+  const projects = projectEvidence(text, cards);
+  if (projects.length) cards = projects;
   const vector = await rankVectors(text, cards, signal).catch((error: unknown) => {
     signal.throwIfAborted();
     log.warn('Interview embeddings unavailable, using keywords', { error: error instanceof Error ? error.message : String(error) });
     return null;
   });
   const ranked = fuseCandidates(text, cards, { keyword: rankByKeyword(text, cards), vector: vector || [] }, {});
-  return { cards: ranked.slice(0, SHOWN), keywordOnly: !vector };
+  return { cards: [...new Set([...ranked, ...projects.map(p => p.id)])].slice(0, SHOWN), keywordOnly: !vector };
 }
 
 /**

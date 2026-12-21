@@ -207,3 +207,32 @@ p50 / p95 ms:
 One run each, with too few finals to judge the tail. Checked in headless Chromium with the meeting
 sound injected, so the real share dialog, macOS permissions, echo without headphones and a full-length
 interview are untested.
+
+## Private applications and streaming answers · 2026-12-17
+
+Run the database migrations and set `INTERVIEW_REPLAY=true` on the API server. This enables the
+interview pages and their caption modes. The shared replay page only reads the bundled fictional
+cards. The previous server-wide `INTERVIEW_REPLAY_CARDS` override is ignored. Import personal files
+on **/interview** instead. Each saved application belongs to a user and workspace. The server stores
+extracted text in the application database, so review it before saving. Word images and layout are
+not imported. Check the preview for numbered questions and any omitted notes.
+
+For drafting, configure a dedicated Chat Completions endpoint with `INTERVIEW_ANSWER_BASE_URL`
+(including its API version path) and `INTERVIEW_ANSWER_API_KEY`. The model defaults to
+`gpt-6.2-sol` with low reasoning effort. The general chat credentials are never reused.
+Select **Draft with** only when you intend to send the current application's saved text and recent
+conversation to the displayed destination. Try a typed question without recording first. During a
+permitted interview, press Space in the main or floating window to request a streamed Japanese
+draft. Candidate search runs in parallel. With drafting off or a failed model request, manually
+open a suggested original. Check generated claims against their sources. Audio recognition remains
+on the configured audio runtime. Recording is separately opt-in.
+
+Recheck the selection-only control with
+`npm run eval:interview -- --questions evaluation/interview/conditions.jsonl --label conditions`.
+It does not measure the draft generator. On the RTX 4070 Ti SUPER, two rounds with local Qwen3-4B
+after revising the prompt matched 20/20 positives and rejected 10/10 negatives on test.jsonl,
+plus 3/3 and 3/3 on conditions.jsonl. The original prompt had one false positive. Treat both sets
+as regression checks after inspecting the errors. A synthetic 4.17 s Japanese question replayed on
+two tracks with a 1 s offset yielded final captions about 2.35 s after the last audible sample on
+both tracks in three runs. Warm large-v3 re-recognition took 233–235 ms while Haas was loaded.
+This measurement excludes translation, network and GPT generation.

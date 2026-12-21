@@ -86,7 +86,9 @@ test('cited cards are added after the search results', () => {
 
 test('missing facts and unclear questions are told apart from answers', () => {
   assert.deepEqual(parseDraft('資料なし：時期を補ってください。', ids), { status: 'missing', lead: '時期を補ってください。', points: [] });
+  assert.deepEqual(parseDraft('資料なし：確認してください。\n・可能です [q01]', ids)!.points, []);
   assert.equal(parseDraft('聞き取り不明です。もう一度お願いします。', ids)!.lead, 'もう一度お願いします。');
+  assert.deepEqual(parseDraft('資料なし：確認してください。\n・可能です [q01]', ids)!.points, []);
   assert.equal(parseDraft('聞き取り不明：もう一度', ids)!.status, 'unclear');
 });
 
@@ -127,4 +129,11 @@ test('silence asks to try again and failures keep what was heard', async () => {
   assert.equal(view.draft!.status, 'unclear');
   await run({ recognize: async () => '質問', write: async () => { throw new Error('down'); } });
   assert.deepEqual([view.phase, view.heard], ['failed', '質問']);
+});
+
+test('spoken answer keeps references out of the opening sentence while streaming', () => {
+  assert.equal(parseDraft('私が担当しました。 [q0', ids)?.lead, '私が担当しました。');
+  const draft = parseDraft('私が担当しました。 [q01]\n再試行も実装しました。 [q45]', ids)!;
+  assert.equal(draft.lead + draft.points.map(p => p.text).join(''), '私が担当しました。再試行も実装しました。');
+  assert.deepEqual(relatedCards({ candidates: [], draft }), ['q01', 'q45']);
 });

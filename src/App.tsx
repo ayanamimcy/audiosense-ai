@@ -168,8 +168,8 @@ function AuthenticatedApp() {
               path="/knowledge"
               element={<KnowledgeBase onSelectTask={handleSelectKnowledgeTask} />}
             />
-            {/* Not linked from the navigation while cards come from a file (INTERVIEW_REPLAY=true). */}
             <Route path="/interview" element={<InterviewPage />} />
+            {/* Keep the replay evaluation tool out of the main navigation. */}
             <Route path="/interview-replay" element={<InterviewReplayPage />} />
             <Route path="/upload" element={<OpenNewRecordingRoute mode="upload" />} />
             <Route path="/record" element={<OpenNewRecordingRoute mode="record" />} />

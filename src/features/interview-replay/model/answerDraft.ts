@@ -11,8 +11,9 @@ export interface DraftPoint {
 
 export interface Draft {
   /** missing: the material has no answer. unclear: the question could not be understood. */
-  status: 'answer' | 'missing' | 'unclear';
+  status: 'answer' | 'missing' | 'unclear' | 'manual';
   lead: string;
+  leadSources?: string[];
   points: DraftPoint[];
 }
 
@@ -52,22 +53,30 @@ export function parseDraft(text: string, cardIds: ReadonlySet<string>): Draft | 
   const lines = text.split('\n').map((line) => line.trim()).filter(Boolean);
   if (!lines.length) return null;
   const [, marker, rest] = lines[0].match(/^(資料なし|聞き取り不明)(?:です)?[：:。、\s]*(.*)$/) ?? [null, '', lines[0]];
-  const points = lines.slice(1).flatMap((line) => {
+  // Some models append plausible-looking bullets even after explicitly abstaining.
+  if (marker) return { status: marker === '資料なし' ? 'missing' : 'unclear', lead: rest, points: [] };
+  const sentences = lines.map((line) => {
     const sources: string[] = [];
-    const body = line.replace(/^[・\-*•]\s*/, '').replace(/\s*[[［]([^\]］]*)(?:[\]］]|$)/g, (_, inside: string) => {
+    const text = line.replace(/^[・\-*•]\s*/, '').replace(/\s*[[［]([^\]］]*)(?:[\]］]|$)/g, (_, inside: string) => {
       sources.push(...inside.split(/[,、，\s]+/).filter((id) => id === CONVERSATION || cardIds.has(id)));
       return '';
     }).trim();
-    return body ? [{ text: body, sources: [...new Set(sources)] }] : [];
+    return { text, sources: [...new Set(sources)] };
   });
-  return { status: marker === '資料なし' ? 'missing' : marker ? 'unclear' : 'answer', lead: rest, points };
+  const [first, ...more] = sentences;
+  return { status: 'answer', lead: first.text, ...(first.sources.length ? { leadSources: first.sources } : {}),
+    points: more.filter(point => point.text) };
+}
+
+export function draftSources(draft: Draft) {
+  return [...new Set([...(draft.leadSources ?? []), ...draft.points.flatMap(point => point.sources)])];
 }
 
 const MAX_CARDS = 5;
 
 /** Search results first, then cards the draft relies on. Only appends, so titles never move while being read. */
 export function relatedCards({ candidates, draft }: Pick<AnswerView, 'candidates' | 'draft'>) {
-  const cited = draft?.points.flatMap((point) => point.sources).filter((id) => id !== CONVERSATION) ?? [];
+  const cited = draft ? draftSources(draft).filter(id => id !== CONVERSATION) : [];
   return [...new Set([...candidates, ...cited])].slice(0, MAX_CARDS);
 }
 
@@ -75,7 +84,7 @@ export interface AnswerApi {
   recognize(audio: Int16Array, signal: AbortSignal): Promise<string>;
   write(
     input: { heard: string; context: string },
-    handlers: { onCandidates: (cards: string[]) => void; onText: (text: string) => void },
+    handlers: { onManual?: () => void; onCandidates: (cards: string[]) => void; onText: (text: string) => void },
     signal: AbortSignal,
   ): Promise<void>;
 }
@@ -109,6 +118,9 @@ export class AnswerRequest {
       show({ phase: 'writing', heard });
       let text = '';
       await this.api.write({ heard, context }, {
+        onManual: () => show({ draft: {
+          status: 'manual', lead: '候補から選択してください。', points: [],
+        } }),
         onCandidates: (candidates) => show({ candidates }),
         onText: (part) => { text += part; show({ draft: parseDraft(text, this.cardIds) }); },
       }, abort.signal);

@@ -1,3 +1,4 @@
+import { liveProfile } from '../database/repositories/interview-profiles.js';
 import type { Server } from 'node:http';
 import WebSocket, { WebSocketServer } from 'ws';
 import { getSessionCookieName, getSessionUser, readCookie } from '../lib/auth/auth.js';
@@ -20,6 +21,7 @@ export function attachCaptionProxy(server: Server) {
     const target = params.get('target') ?? 'off';
     const mode = params.get('mode') ?? '';
     const tracks = params.get('tracks') ?? '';
+    if ((mode || tracks) && !config.interview.replay) return socket.destroy();
     if (!LANGUAGE_OPTIONS.some(item => item.value === language) || translationTarget(target, '') !== target || !['', 'interview', 'answer'].includes(mode) || !['', '2'].includes(tracks)) {
       return socket.destroy();
     }
@@ -31,6 +33,10 @@ export function attachCaptionProxy(server: Server) {
       }
       const session = await getSessionUser(readCookie(req.headers.cookie, getSessionCookieName()));
       if (!session || !config.localAudioEngine.enabled || socket.destroyed) return socket.destroy();
+      if (params.has('sessionId') && !await liveProfile(session.user.id, {
+        sessionId: params.get('sessionId')!, workspaceId: params.get('workspaceId')!,
+        revision: params.get('revision')!, id: params.get('id')!,
+      })) return socket.destroy();
       gateway.handleUpgrade(req, socket, head, (client) => {
         client.on('error', () => client.terminate());
         void relay(client, { language, target, mode, tracks }).catch(() => client.close(1011, 'Caption runtime unavailable'));

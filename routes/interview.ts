@@ -7,7 +7,10 @@ import { findCards, prepareCards, suggest } from '../lib/interview/suggest.js';
 import logger from '../lib/shared/logger.js';
 import { asyncRoute, requireAuthUser } from './middleware.js';
 
-// Replay only. Stored cards replace this file in C4.
+import { beginInterview, endInterview, liveProfile, deleteProfile, listProfiles, loadProfile, ownsWorkspace, saveProfile } from '../database/repositories/interview-profiles.js';
+import { personalCards, profileCards, validProfile } from '../lib/shared/interview-profile.js';
+
+// Only fictional cards may be shared across accounts.
 let cards: Promise<AnswerCard[]> | undefined;
 function replayCards() {
   cards ??= fs.readFile(config.interview.replayCards, 'utf8').then((text) => JSON.parse(text) as AnswerCard[]);
@@ -15,6 +18,58 @@ function replayCards() {
 }
 
 const router = express.Router();
+
+router.get('/interview/config', asyncRoute(async (req, res) => {
+  requireAuthUser(req);
+  const { answerBaseUrl, answerModel } = config.interview;
+  return res.json({ host: answerBaseUrl ? new URL(answerBaseUrl).host : null, model: answerModel });
+}));
+
+router.get('/interview/profiles', asyncRoute(async (req, res) => {
+  const user = requireAuthUser(req);
+  const workspaceId = String(req.query.workspaceId || '');
+  if (!await ownsWorkspace(user.id, workspaceId)) return res.sendStatus(403);
+  res.setHeader('Cache-Control', 'no-store');
+  return res.json(await listProfiles(user.id, workspaceId));
+}));
+
+router.post('/interview/profiles', asyncRoute(async (req, res) => {
+  const user = requireAuthUser(req);
+  const input = req.body;
+  if (!validProfile(input) || profileCards(input).length > 200) return res.sendStatus(400);
+  if (!await ownsWorkspace(user.id, input.workspaceId)) return res.sendStatus(403);
+  if (input.id && !await loadProfile(user.id, input)) return res.sendStatus(409);
+  const row = await saveProfile(user.id, input.workspaceId, input, input.id ? input : undefined);
+  return row ? res.json(row) : res.sendStatus(409);
+}));
+
+router.delete('/interview/profiles', asyncRoute(async (req, res) => {
+  const user = requireAuthUser(req);
+  if (!await loadProfile(user.id, req.body)) return res.sendStatus(404);
+  return await deleteProfile(user.id, req.body) ? res.json({ deleted: true }) : res.sendStatus(409);
+}));
+
+router.post('/interview/session', asyncRoute(async (req, res) => {
+  const scope = await beginInterview(requireAuthUser(req).id, req.body);
+  return scope ? res.json(scope) : res.sendStatus(409);
+}));
+
+router.delete('/interview/session', asyncRoute(async (req, res) => {
+  await endInterview(requireAuthUser(req).id, req.body);
+  return res.sendStatus(204);
+}));
+
+router.post('/interview/prepare', asyncRoute(async (req, res) => {
+  const profile = await loadProfile(requireAuthUser(req).id, req.body);
+  if (!profile) return res.sendStatus(409);
+  const selected = personalCards(profile);
+  try {
+    await prepareCards(selected);
+    return res.json({ ready: true });
+  } catch {
+    return res.json({ ready: false });
+  }
+}));
 
 router.get('/interview/replay', asyncRoute(async (req, res) => {
   requireAuthUser(req);
@@ -50,7 +105,9 @@ async function stream(res: express.Response, run: (write: (event: string, payloa
 }
 
 router.post('/interview/suggest', asyncRoute(async (req, res) => {
-  requireAuthUser(req);
+  const user = requireAuthUser(req);
+  // The selection-model experiment is restricted to public replay fixtures.
+  if (req.body.scope !== undefined) return res.sendStatus(409);
   const question = optionalText(req.body.question);
   const application = optionalText(req.body.application);
   if (!question || !application) return res.status(400).json({ error: 'question and application are required.' });
@@ -67,11 +124,16 @@ router.post('/interview/suggest', asyncRoute(async (req, res) => {
 
 const MAX_AUDIO_BYTES = 30 * 16000 * 2;
 // A question is usually at the very end; earlier speech pulls the search towards other cards.
-const SEARCH_CHARS = 60;
+const SEARCH_CHARS = 140;
 
 // Audio only goes to the local runtime. It is not stored.
 router.post('/interview/recognize', express.raw({ type: 'application/octet-stream', limit: MAX_AUDIO_BYTES }), asyncRoute(async (req, res) => {
-  requireAuthUser(req);
+  const user = requireAuthUser(req);
+  if (req.header('X-Interview-Scope')) {
+    let scope;
+    try { scope = JSON.parse(req.header('X-Interview-Scope')!); } catch { return res.sendStatus(400); }
+    if (!await liveProfile(user.id, scope)) return res.sendStatus(409);
+  }
   if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: 'Audio is required.' });
   const abort = new AbortController();
   res.on('close', () => abort.abort());
@@ -92,20 +154,31 @@ router.post('/interview/recognize', express.raw({ type: 'application/octet-strea
 }));
 
 router.post('/interview/answer', asyncRoute(async (req, res) => {
-  requireAuthUser(req);
+  const user = requireAuthUser(req);
+  const profile = req.body.scope === undefined ? null : await liveProfile(user.id, req.body.scope);
+  if (req.body.scope !== undefined && (!profile || profile.name !== req.body.application)) return res.sendStatus(409);
   const heard = optionalText(req.body.heard, 3000);
   const application = optionalText(req.body.application);
   if (!heard || !application) return res.status(400).json({ error: 'heard and application are required.' });
   const context = typeof req.body.context === 'string' ? req.body.context.slice(-5000) : '';
-
   await stream(res, async (write, signal) => {
-    const visible = cardsForApplication(await replayCards(), application);
-    // The search takes milliseconds but must not hold back or fail the answer.
+    const visible = profile ? personalCards(profile) : cardsForApplication(await replayCards(), application);
     const candidates = findCards(heard.slice(-SEARCH_CHARS), visible, signal)
-      .then((found) => write('delta', { cards: found.cards }), () => {});
-    await writeAnswer({ heard, context, cards: visible }, (text) => write('delta', { text }), signal);
+      .then(found => write('delta', { cards: found.cards, keywordOnly: found.keywordOnly }), () => {});
+    let fallback = false;
+    if (!profile || (req.body.generate === true && config.interview.answerBaseUrl)) {
+      try {
+        // Start generation immediately. Matching only supplies reference links, never a gate.
+        await writeAnswer({ heard, context, cards: visible, job: profile?.job }, text => write('delta', { text }), signal);
+      } catch (error) {
+        if (!profile || signal.aborted) throw error;
+        fallback = true;
+      }
+    } else {
+      fallback = true;
+    }
     await candidates;
-    write('done', {});
+    write('done', { fallback });
   });
 }));
 
