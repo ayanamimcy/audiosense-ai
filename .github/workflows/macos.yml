@@ -1,0 +1,76 @@
+name: macOS app
+
+on:
+  pull_request:
+    paths:
+      - macos/**
+      - .github/workflows/macos.yml
+  push:
+    branches:
+      - main
+    # Path filters do not apply to tags: every v* tag builds and publishes the app.
+    tags:
+      - 'v*'
+    paths:
+      - macos/**
+      - .github/workflows/macos.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: macos/InterviewAssistant
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Test
+        run: ./test.sh
+
+      # Ad-hoc signed. Without a Developer ID, macOS asks to confirm the first launch
+      # and asks again for screen recording permission after each update.
+      - name: Build
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then export VERSION="${GITHUB_REF_NAME#v}"; fi
+          BUILD_NUMBER="$GITHUB_RUN_NUMBER" ./build.sh
+
+      - name: Package
+        run: ditto -c -k --keepParent ".build/AudioSense Interview.app" "$RUNNER_TEMP/AudioSense-Interview-macOS.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AudioSense-Interview-macOS
+          path: ${{ runner.temp }}/AudioSense-Interview-macOS.zip
+          retention-days: 14
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: AudioSense-Interview-macOS
+
+      - name: Attach to the release
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --verify-tag --title "$TAG" \
+            --notes "macOS 15 or later, Apple silicon. Not notarized: the first time, Control-click the app and choose Open."
+          gh release upload "$TAG" AudioSense-Interview-macOS.zip --clobber

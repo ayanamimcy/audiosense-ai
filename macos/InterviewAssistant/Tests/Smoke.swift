@@ -61,10 +61,14 @@ struct Smoke {
                 }
                 print("ASR:",try await api.recognize(audio,scope))
             }
-            var result = ""
-            try await api.answer(["heard":"図書館アプリで何を担当しましたか？","application":demo.name,"scope":scope,"generate":true,"context":""]) { raw,_ in result = spokenText(raw) }
+            var result = "", cited: [String] = []
+            try await api.answer(["heard":"図書館アプリで何を担当しましたか？","application":demo.name,"scope":scope,"generate":true,"context":""]) { raw,texts in
+                result = spokenText(raw)
+                cited = texts
+            }
             print("SSE:",result)
             guard !result.isEmpty else { throw Issue("No answer") }
+            guard !cited.isEmpty else { throw Issue("Cited material missing") }
         } catch {
             _ = try? await api.send(api.request("interview/session","DELETE",scope))
             await api.logout()

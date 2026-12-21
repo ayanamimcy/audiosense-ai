@@ -153,6 +153,17 @@ router.post('/interview/recognize', express.raw({ type: 'application/octet-strea
   }
 }));
 
+// Clients show the cited material as the server split it, so they never parse the profile themselves.
+function sourceTexts(cards: readonly AnswerCard[], ids: readonly string[]) {
+  const byId = new Map(cards.map(card => [card.id, card]));
+  return Object.fromEntries(ids.flatMap(id => {
+    const card = byId.get(id);
+    if (!card) return [];
+    const lines = card.points[0] === card.question ? card.points : [card.question, ...card.points];
+    return [[id, lines.join('\n')]];
+  }));
+}
+
 router.post('/interview/answer', asyncRoute(async (req, res) => {
   const user = requireAuthUser(req);
   const profile = req.body.scope === undefined ? null : await liveProfile(user.id, req.body.scope);
@@ -164,7 +175,7 @@ router.post('/interview/answer', asyncRoute(async (req, res) => {
   await stream(res, async (write, signal) => {
     const visible = profile ? personalCards(profile) : cardsForApplication(await replayCards(), application);
     const candidates = findCards(heard.slice(-SEARCH_CHARS), visible, signal)
-      .then(found => write('delta', { cards: found.cards, keywordOnly: found.keywordOnly }), () => {});
+      .then(found => write('delta', { cards: found.cards, keywordOnly: found.keywordOnly, sources: sourceTexts(visible, found.cards) }), () => {});
     let fallback = false;
     if (!profile || (req.body.generate === true && config.interview.answerBaseUrl)) {
       try {

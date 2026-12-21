@@ -10,6 +10,8 @@ open ".build/AudioSense Interview.app"
 
 默认使用临时签名，重新构建后可能需要重新授权。可用 SIGN_IDENTITY 指定固定签名身份。
 
+GitHub Actions 在 Apple 芯片的 macOS 15 上测试并打包：每次构建的 zip 保留 14 天，推送 `v*` 标签时附到 Release。未经公证，首次打开需按住 Control 点按应用并选择“打开”。
+
 启动 AudioSense 后端及字幕服务，登录本机 http://localhost:3001 或远端 HTTPS 地址。选择工作区、面试资料和会议应用。首次采集需授予屏幕与系统音频录制权限，启用麦克风时还需麦克风权限。浏览器可能包含多个标签页的声音。建议使用耳机。
 
 - ⌥ Space 根据近期提问请求回答。启用生成后，对话和相关资料可能发送给后端配置的外部模型。

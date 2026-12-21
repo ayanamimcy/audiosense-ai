@@ -17,24 +17,9 @@ struct Entry: Identifiable, Decodable {
     let revision: String?
     let workspaceId: String?
     let script: String?
-    let resume: String?
 
     var identity: [String:String] {
         ["id":id, "workspaceId":workspaceId ?? "", "revision":revision ?? ""]
-    }
-    func source(_ key: String) -> String? {
-        guard let n = Int(key.dropFirst(3)), n > 0 else { return nil }
-        if key.hasPrefix("qa-") {
-            let sections = ("\n" + (script ?? "")).components(separatedBy: "\n# ")
-            return sections.indices.contains(n) ? sections[n] : nil
-        }
-        if key.hasPrefix("cv-") {
-            let lines = (resume ?? "").replacingOccurrences(of: "([^\\n])【プロジェクト概要】", with: "$1\n【プロジェクト概要】", options: .regularExpression)
-                .components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-            guard n <= lines.count else { return nil }
-            return lines.dropFirst(n-1).prefix(6).joined(separator:"\n")
-        }
-        return nil
     }
 }
 
@@ -116,11 +101,13 @@ final class API: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         guard let text = try object(await send(req))["text"] as? String, !text.isEmpty else { throw Issue("未识别到问题，请重试") }
         return text
     }
+    /// The server sends the text of each matched card, split the same way it searched them.
     func answer(_ input: JSON, update: @escaping @MainActor (String,[String]) -> Void) async throws {
         let (bytes,response) = try await session.bytes(for:request("interview/answer","POST",input))
         try check(response)
         var event = "", text = ""
         var ids: [String] = []
+        var texts: [String:String] = [:]
         for try await line in bytes.lines {
             try Task.checkCancellation()
             if line.hasPrefix("event:") { event = line.dropFirst(6).trimmingCharacters(in:.whitespaces) }
@@ -128,12 +115,15 @@ final class API: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
             let payload = try object(Data(line.dropFirst(5).utf8))
             if event == "error" { throw Issue("生成失败") }
             if event == "done" {
-                if payload["fallback"] as? Bool == true { await update("",ids) }
+                if payload["fallback"] as? Bool == true { await update("",ids.compactMap { texts[$0] }) }
                 return
             }
             if let delta = payload["text"] as? String { text += delta }
-            if let found = payload["cards"] as? [String] { ids = found }
-            await update(text,ids)
+            if let found = payload["cards"] as? [String] {
+                texts = payload["sources"] as? [String:String] ?? [:]
+                ids = found.filter { texts[$0] != nil }
+            }
+            await update(text,ids.compactMap { texts[$0] })
         }
         throw Issue("回答连接提前结束")
     }

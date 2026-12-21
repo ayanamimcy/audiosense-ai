@@ -289,10 +289,10 @@ final class Assistant: ObservableObject {
                 guard generation == id else { return }
                 notice = generate ? "正在生成…" : "正在匹配…"
                 let input: JSON = ["scope":scope,"application":entry.name,"heard":heard,"context":context,"generate":generate]
-                try await api.answer(input) { raw, ids in
+                try await api.answer(input) { raw, texts in
                     guard self.generation == id else { return }
                     self.answer = spokenText(raw)
-                    self.sources = ids.compactMap { entry.source($0) }.joined(separator:"\n\n")
+                    self.sources = texts.joined(separator:"\n\n")
                 }
                 guard generation == id else { return }
                 notice = answer.isEmpty ? (sources.isEmpty ? "未找到匹配资料" : "参考原稿") : ""

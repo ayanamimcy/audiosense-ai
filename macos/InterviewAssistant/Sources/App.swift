@@ -39,6 +39,8 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
+        // Keep answers out of screen sharing. Some capture paths ignore this, so check it in each meeting app.
+        panel.sharingType = .none
         panel.minSize = NSSize(width:490,height:190)
         let overlay = NSHostingView(rootView:Overlay(model:model,pass:{ [weak self] in self?.passthrough() },hide:{ [weak self] in self?.toggle() }))
         overlay.sizingOptions = []

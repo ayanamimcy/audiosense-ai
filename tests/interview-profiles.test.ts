@@ -97,8 +97,18 @@ test('profile HTTP access, scoped sessions, stale revisions and migration rollba
   }
   assert.equal((await request('suggest',{scope,application:draft.name,question:'test'},'b')).status,409);
   const input = { scope, application: draft.name, heard: '設計について', context: '前の質問' };
-  assert.match(await (await request('answer',input)).text(), /"fallback":true/);
+  const matched = await (await request('answer',input)).text();
+  assert.match(matched, /"fallback":true/);
   assert.equal(completions.length,0);
+  const found = matched.split('\n').filter(line => line.startsWith('data:')).map(line => JSON.parse(line.slice(5)))
+    .find(event => event.cards);
+  assert.ok(found.cards.length);
+  assert.deepEqual(Object.keys(found.sources), found.cards);
+  const own = personalCards(draft);
+  for (const id of found.cards) {
+    const card = own.find(c => c.id === id)!;
+    assert.ok(found.sources[id].includes(card.points.at(-1)!));
+  }
   const streamed = await (await request('answer',{...input, generate:true})).text();
   assert.match(streamed,/設計を担当します。/);
   assert.match(streamed,/"fallback":false/);
