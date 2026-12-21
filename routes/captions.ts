@@ -1,3 +1,4 @@
+import { liveProfile } from '../database/repositories/interview-profiles.js';
 import type { Server } from 'node:http';
 import WebSocket, { WebSocketServer } from 'ws';
 import { getSessionCookieName, getSessionUser, readCookie } from '../lib/auth/auth.js';
@@ -9,6 +10,8 @@ const MAX_BUFFER = 32000 * 10;
 // The browser sends up to 60 s of audio at once after a cold runtime becomes ready.
 const MAX_UPSTREAM_BUFFER = 32000 * 70;
 
+interface CaptionQuery { language: string; target: string; mode: string; tracks: string }
+
 export function attachCaptionProxy(server: Server) {
   const gateway = new WebSocketServer({ noServer: true, maxPayload: 32000, perMessageDeflate: false });
   server.on('upgrade', async (req, socket, head) => {
@@ -16,7 +19,10 @@ export function attachCaptionProxy(server: Server) {
     const params = new URLSearchParams(req.url.slice('/api/captions'.length));
     const language = params.get('language') ?? 'auto';
     const target = params.get('target') ?? 'off';
-    if (!LANGUAGE_OPTIONS.some(item => item.value === language) || translationTarget(target, '') !== target) {
+    const mode = params.get('mode') ?? '';
+    const tracks = params.get('tracks') ?? '';
+    if ((mode || tracks) && !config.interview.replay) return socket.destroy();
+    if (!LANGUAGE_OPTIONS.some(item => item.value === language) || translationTarget(target, '') !== target || !['', 'interview', 'answer'].includes(mode) || !['', '2'].includes(tracks)) {
       return socket.destroy();
     }
     socket.on('error', () => socket.destroy());
@@ -27,9 +33,13 @@ export function attachCaptionProxy(server: Server) {
       }
       const session = await getSessionUser(readCookie(req.headers.cookie, getSessionCookieName()));
       if (!session || !config.localAudioEngine.enabled || socket.destroyed) return socket.destroy();
+      if (params.has('sessionId') && !await liveProfile(session.user.id, {
+        sessionId: params.get('sessionId')!, workspaceId: params.get('workspaceId')!,
+        revision: params.get('revision')!, id: params.get('id')!,
+      })) return socket.destroy();
       gateway.handleUpgrade(req, socket, head, (client) => {
         client.on('error', () => client.terminate());
-        void relay(client, language, target).catch(() => client.close(1011, 'Caption runtime unavailable'));
+        void relay(client, { language, target, mode, tracks }).catch(() => client.close(1011, 'Caption runtime unavailable'));
       });
     } catch {
       socket.destroy();
@@ -37,11 +47,14 @@ export function attachCaptionProxy(server: Server) {
   });
 }
 
-async function relay(client: WebSocket, language: string, target: string) {
+async function relay(client: WebSocket, { language, target, mode, tracks }: CaptionQuery) {
+  const maxUpstream = MAX_UPSTREAM_BUFFER * (tracks ? 2 : 1);
   // Only the configured runtime receives microphone data. Never forward cookies.
   const url = new URL(config.localAudioEngine.baseUrl + '/ws/captions');
   url.searchParams.set('language', language);
   if (target !== 'off' && target !== language) url.searchParams.set('target', target);
+  if (mode) url.searchParams.set('mode', mode);
+  if (tracks) url.searchParams.set('tracks', tracks);
   if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Invalid runtime URL');
   if (['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
     await ensureLocalAudioRuntime();
@@ -60,7 +73,7 @@ async function relay(client: WebSocket, language: string, target: string) {
     if (runtime.readyState !== WebSocket.OPEN || (!binary && data.toString() !== 'stop')) {
       return client.close(1008);
     }
-    if (runtime.bufferedAmount > MAX_UPSTREAM_BUFFER) return client.close(1013);
+    if (runtime.bufferedAmount > maxUpstream) return client.close(1013);
     runtime.send(data, { binary });
   });
 }

@@ -1,0 +1,6 @@
+{"id":"c01","kind":"specific","application":"aoba","question":"週に何回ならオフィスで勤務できますか","expected":["workstyle"]}
+{"id":"c02","kind":"specific","application":"hinode","question":"内定から何か月で来ていただけますか","expected":["start-date"]}
+{"id":"c03","kind":"specific","application":"hinode","question":"年収についてどのような条件をお考えですか","expected":["salary"]}
+{"id":"c04","kind":"none-material","application":"aoba","question":"夜間のオンコールに入れますか","expected":[]}
+{"id":"c05","kind":"none-material","application":"hinode","question":"土日のシフト勤務は可能ですか","expected":[]}
+{"id":"c06","kind":"none-material","application":"aoba","question":"副業の継続を希望されていますか","expected":[]}

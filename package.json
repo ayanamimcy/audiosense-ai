@@ -30,6 +30,9 @@
     "chaos:worker": "node --import tsx scripts/chaos/worker-recovery.ts",
     "eval:asr": "node --import tsx evaluation/asr-eval.ts",
     "eval:retrieval": "node --import tsx evaluation/retrieval-eval.ts",
+    "eval:interview": "node --import tsx evaluation/interview-eval.ts",
+    "eval:interview-replay": "node --import tsx evaluation/interview-replay.ts",
+    "eval:interview-answer": "node --import tsx evaluation/interview-answer.ts",
     "eval:report": "node --import tsx evaluation/report.ts"
   },
   "dependencies": {
@@ -44,6 +47,7 @@
     "dotenv": "^17.2.3",
     "express": "^4.22.1",
     "express-rate-limit": "^8.3.1",
+    "fflate": "^0.8.4",
     "form-data": "^4.0.5",
     "helmet": "^8.1.0",
     "knex": "^3.1.0",

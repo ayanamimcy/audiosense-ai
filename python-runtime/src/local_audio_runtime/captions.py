@@ -15,6 +15,7 @@ RATE = 16000
 FRAME = 512  # 32 ms at 16 kHz
 END_FRAMES = 65  # 2080 ms
 MAX_FRAMES = 875  # 28 seconds
+PAUSE_FRAMES = 17  # 544 ms, interview mode only
 # Auto mode only: re-check the language across pauses of 448 ms or more. Longer
 # values merge a Japanese and an English utterance into one single-language decode.
 SWITCH_PAUSE = 14
@@ -150,7 +151,11 @@ def open_decoder(config: RuntimeConfig, language="auto"):
 
 
 class Captions:
-    def __init__(self, vad, decode, *, previews=True):
+    def __init__(self, vad, decode, *, previews=True, pauses=False, first_id=0, id_step=1):
+        # Regular previews stop with the voice, so the last words may be missing until the
+        # final. With `pauses`, every short pause also reports the text up to that point.
+        self.pauses = pauses
+        self.preview_text = None
         self.prefix = None
         self.prefix_frames = 0
         self.previews = previews
@@ -160,7 +165,8 @@ class Captions:
         self.preroll = deque(maxlen=6)
         self.frames = []
         self.voiced = self.quiet = self.elapsed = self.last_preview = 0
-        self.index = 0
+        self.index = first_id
+        self.id_step = id_step
 
     def _caption(self, events, final):
         lang, text = self.decode(np.concatenate(self.frames), final)
@@ -168,7 +174,7 @@ class Captions:
             previous = self.prefix
             if previous["language"] != lang and text:
                 events.append(previous)
-                self.index += 1
+                self.index += self.id_step
                 self.prefix = None
                 self.prefix_frames = 0
             else:
@@ -187,18 +193,27 @@ class Captions:
         self.prefix_frames += len(self.frames) - len(self.preroll)
         self.frames.clear()
         self.voiced = self.quiet = self.last_preview = 0
+        self.preview_text = None
 
     def _finish(self, events):
         if self.voiced >= 5:
             events.append(self._caption(events, True))
-            self.index += 1
+            self.index += self.id_step
         elif self.prefix:
             events.append(self.prefix)
-            self.index += 1
+            self.index += self.id_step
         self.prefix = None
         self.prefix_frames = 0
         self.frames.clear()
         self.voiced = self.quiet = self.last_preview = 0
+        self.preview_text = None
+
+    def _pause(self, events):
+        # A preview taken on the last voiced frame already has the whole text.
+        if self.preview_text is None or self.last_preview < len(self.frames) - self.quiet:
+            self.preview_text = self._caption(events, False)
+            self.last_preview = len(self.frames)
+        events.append({**self.preview_text, "endMs": self.elapsed * 32, "pause": True})
 
     def feed(self, pcm: bytes, stop=False):
         events = []
@@ -230,8 +245,33 @@ class Captions:
                 self._finish(events)
             elif (self.previews and not stop and not self.quiet and self.voiced >= 5
                   and len(self.frames) - self.last_preview >= 25):
-                events.append(self._caption(events, False))
+                self.preview_text = self._caption(events, False)
+                events.append(self.preview_text)
                 self.last_preview = len(self.frames)
+            elif self.pauses and not stop and self.quiet == PAUSE_FRAMES and self.voiced >= 5:
+                self._pause(events)
         if stop and self.frames:
             self._finish(events)
         return events
+
+
+class DualCaptions:
+    """Stereo PCM: the interviewer on the left, the user on the right, on one shared decoder.
+
+    The user only gets final captions. They are context for follow-up questions, so they must
+    not delay the interviewer more than needed. Caption ids are unique across both tracks.
+    """
+
+    def __init__(self, make_vad, decode):
+        self.tracks = {
+            "remote": Captions(make_vad(), decode, id_step=2),
+            "self": Captions(make_vad(), decode, previews=False, first_id=1, id_step=2),
+        }
+
+    def feed(self, pcm: bytes, stop=False):
+        samples = np.frombuffer(pcm, dtype="<i2").reshape(-1, 2)
+        return [
+            {**event, "track": track}
+            for channel, (track, stream) in enumerate(self.tracks.items())
+            for event in stream.feed(samples[:, channel].tobytes(), stop)
+        ]

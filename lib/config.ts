@@ -253,6 +253,29 @@ const debug = Object.freeze({
 });
 
 // ---------------------------------------------------------------------------
+// Interview assistant
+// ---------------------------------------------------------------------------
+
+const interviewModel = str(process.env.INTERVIEW_ANSWER_MODEL, 'gpt-6.2-sol');
+const interview = Object.freeze({
+  // Development only: serves the fictional cards in evaluation/interview for replay tests.
+  replay: bool(process.env.INTERVIEW_REPLAY, false),
+  // Only the bundled fictional fixtures may be shared across accounts.
+  replayCards: path.resolve('evaluation/interview/cards.json'),
+  // Deliberately no fallback to LLM_*: cards are personal, so sending them to a
+  // general-purpose provider has to be configured explicitly.
+  llmBaseUrl: stripTrailingSlash(str(process.env.INTERVIEW_LLM_BASE_URL, '')),
+  llmApiKey: str(process.env.INTERVIEW_LLM_API_KEY, ''),
+  llmModel: str(process.env.INTERVIEW_LLM_MODEL, 'Qwen3-4B-Instruct-2507'),
+  // Writes answers on request. It receives the conversation and the cards in full.
+  answerBaseUrl: stripTrailingSlash(str(process.env.INTERVIEW_ANSWER_BASE_URL, '')),
+  answerApiKey: str(process.env.INTERVIEW_ANSWER_API_KEY, ''),
+  answerModel: interviewModel,
+  // Sent only when set; not every model accepts it.
+  answerReasoningEffort: process.env.INTERVIEW_ANSWER_REASONING_EFFORT?.trim() ?? (interviewModel === 'gpt-6.2-sol' ? 'low' : ''),
+});
+
+// ---------------------------------------------------------------------------
 // Export
 // ---------------------------------------------------------------------------
 
@@ -270,6 +293,7 @@ const config = Object.freeze({
   azureOpenai,
   security,
   debug,
+  interview,
 });
 
 export default config;

@@ -1,8 +1,13 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field
+
+
+class EmbeddingRequest(BaseModel):
+    texts: list[Annotated[str, Field(max_length=2000)]] = Field(min_length=1, max_length=256)
+    kind: Literal["query", "document"]
 
 
 class TranscriptionRequest(BaseModel):

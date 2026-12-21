@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { ArrowUp, AudioLines, Loader2, LogOut, MessageSquare, Mic, Plus, SlidersHorizontal } from 'lucide-react';
+import { ArrowUp, AudioLines, BriefcaseBusiness, Loader2, LogOut, MessageSquare, Mic, Plus, SlidersHorizontal } from 'lucide-react';
 import { cn } from '@/shared/lib/cn';
 import { useAppDataContext } from '@/app/providers/app-data-context';
 import { INBOX_FILTER, NOTEBOOK_FILTER_PARAM } from '@/entities/notebook';
@@ -10,11 +10,12 @@ import { RECORDING_NAVIGATION_EVENT, useRecordingDraft } from '@/features/record
 import { NotebookNav } from '@/features/notebook-nav';
 import { WorkspaceSwitcher } from './WorkspaceSwitcher';
 
-type Section = 'recordings' | 'ask' | 'settings';
+type Section = 'recordings' | 'ask' | 'interview' | 'settings';
 
 function useActiveSection(): Section {
   const { pathname } = useLocation();
   if (pathname.startsWith('/knowledge')) return 'ask';
+  if (pathname === '/interview' || pathname === '/interview/') return 'interview';
   if (pathname.startsWith('/settings')) return 'settings';
   return 'recordings';
 }
@@ -247,6 +248,9 @@ export function AppShell({
 
         <RailLink to="/notebook" active={activeSection === 'recordings'} icon={<AudioLines className="h-4 w-4" />}>
           Recordings
+        </RailLink>
+        <RailLink to="/interview" active={activeSection === 'interview'} icon={<BriefcaseBusiness className="h-4 w-4" />}>
+          面试助手
         </RailLink>
         <RailLink to="/knowledge" active={activeSection === 'ask'} icon={<MessageSquare className="h-4 w-4" />}>
           Ask AI

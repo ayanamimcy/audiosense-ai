@@ -20,7 +20,7 @@ from .config import load_config
 from .live_engine import LiveModeConfig, LiveModeEngine, LiveModeState
 from .model_manager import ModelManager
 from .recording_review import ReviewRequest, batches, load_reviewer, review_batch
-from .schemas import HealthResponse, TranscriptionRequest, TranscriptionResponse
+from .schemas import EmbeddingRequest, HealthResponse, TranscriptionRequest, TranscriptionResponse
 
 logging.basicConfig(
     level=logging.INFO,
@@ -120,6 +120,14 @@ def capabilities() -> dict[str, object]:
             "diarization_strategy": config.diarization_strategy,
         },
     }
+
+
+@app.post("/interview/embeddings")
+def interview_embeddings(payload: EmbeddingRequest) -> dict[str, object]:
+    # CPU only, so it neither waits for nor takes the GPU stage lock.
+    from .text_embedding import MODEL, embed
+
+    return {"model": MODEL, "vectors": embed(payload.texts, payload.kind)}
 
 
 @app.post("/transcribe", response_model=TranscriptionResponse)
@@ -465,17 +473,54 @@ async def review_recording(payload: ReviewRequest, request: Request):
 
 
 _caption_lock = asyncio.Lock()
+# Lives as long as a caption session with mode=answer.
+_recognizer: asyncio.Task | None = None
+
+
+@app.post("/interview/recognize")
+async def interview_recognize(request: Request) -> dict[str, str]:
+    from .question_recognition import MAX_SECONDS, RATE
+
+    limit = MAX_SECONDS * RATE * 2
+    pcm = bytearray()
+    async for chunk in request.stream():
+        pcm.extend(chunk)
+        if len(pcm) > limit:
+            raise HTTPException(status_code=413, detail="Audio is too long")
+    if not pcm or len(pcm) % 2:
+        raise HTTPException(status_code=400, detail="Expected mono 16 kHz PCM16")
+    task = _recognizer
+    if task is None:
+        raise HTTPException(status_code=409, detail="No interview session is active")
+    try:
+        # Shielded: one abandoned request must not cancel loading for the next one.
+        recognizer = await asyncio.shield(task)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Question recognition is unavailable") from exc
+    return {"text": await asyncio.to_thread(recognizer, bytes(pcm))}
+
+
+def _log_recognizer_failure(task: asyncio.Task) -> None:
+    if not task.cancelled() and task.exception():
+        logger.error("Could not load question recognition", exc_info=task.exception())
 
 
 @app.websocket("/ws/captions")
 async def captions_socket(websocket: WebSocket) -> None:
-    from .captions import Captions, StreamingVad, open_decoder
+    from .captions import Captions, DualCaptions, StreamingVad, open_decoder
     from .caption_translation import LANGUAGES, open_translation
+    from .question_recognition import QuestionRecognizer
 
+    global _recognizer
     translations = None
     await websocket.accept()
     language = websocket.query_params.get("language", "auto")
     target = websocket.query_params.get("target", "off")
+    mode = websocket.query_params.get("mode")
+    dual = websocket.query_params.get("tracks") == "2"
+    frame_bytes = 4 if dual else 2
     if language not in (*LANGUAGES, "auto") or target not in (*LANGUAGES, "off"):
         await websocket.close(code=1008, reason="Unsupported language")
         return
@@ -487,9 +532,15 @@ async def captions_socket(websocket: WebSocket) -> None:
         try:
             await asyncio.to_thread(manager.release_models)
             decoder = await asyncio.to_thread(open_decoder, config, language)
-            stream = Captions(await asyncio.to_thread(StreamingVad), decoder)
+            if dual:
+                stream = await asyncio.to_thread(DualCaptions, StreamingVad, decoder)
+            else:
+                stream = Captions(await asyncio.to_thread(StreamingVad), decoder, pauses=mode == "interview")
             if target not in ("off", language):
                 translations = open_translation(config.device, websocket.send_json, target)
+            if mode == "answer":
+                _recognizer = asyncio.create_task(asyncio.to_thread(QuestionRecognizer, config))
+                _recognizer.add_done_callback(_log_recognizer_failure)
             await websocket.send_json({"type": "ready", "target": target if translations else None})
             while True:
                 message = await asyncio.wait_for(websocket.receive(), timeout=30)
@@ -497,12 +548,12 @@ async def captions_socket(websocket: WebSocket) -> None:
                     return
                 stop = message.get("text") == "stop"
                 pcm = message.get("bytes", b"")
-                if not stop and (not pcm or len(pcm) > 32000 or len(pcm) % 2):
-                    await websocket.close(code=1003, reason="Expected mono 16 kHz PCM16")
+                if not stop and (not pcm or len(pcm) > 32000 or len(pcm) % frame_bytes):
+                    await websocket.close(code=1003, reason="Expected 16 kHz PCM16")
                     return
                 for event in await asyncio.to_thread(stream.feed, pcm, stop):
                     await websocket.send_json(event)
-                    if translations:
+                    if translations and event.get("track") != "self":
                         await translations.submit(event)
                 if stop:
                     if translations:
@@ -523,6 +574,10 @@ async def captions_socket(websocket: WebSocket) -> None:
                 await translations.close()
             if hasattr(decoder, "close"):
                 await asyncio.to_thread(decoder.close)
+            if _recognizer is not None:
+                loading, _recognizer = _recognizer, None
+                await asyncio.wait([loading])
+                del loading
             del stream, decoder
             await asyncio.to_thread(release_accelerator_memory)
 
