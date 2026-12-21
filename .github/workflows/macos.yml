@@ -42,6 +42,7 @@ jobs:
         run: |
           if [ "$GITHUB_REF_TYPE" = tag ]; then export VERSION="${GITHUB_REF_NAME#v}"; fi
           BUILD_NUMBER="$GITHUB_RUN_NUMBER" ./build.sh
+          test -s ".build/AudioSense Interview.app/Contents/Resources/AppIcon.icns"
 
       - name: Package
         run: ditto -c -k --keepParent ".build/AudioSense Interview.app" "$RUNNER_TEMP/AudioSense-Interview-macOS.zip"
