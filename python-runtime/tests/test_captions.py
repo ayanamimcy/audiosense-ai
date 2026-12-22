@@ -165,3 +165,36 @@ class DecoderChoiceTests(unittest.TestCase):
         self.assertEqual(fake.load_model.call_args.kwargs["device"], "cpu")
         decoding = loaded.change_decoding_strategy.call_args.args[0]
         self.assertFalse(decoding.greedy.use_cuda_graph_decoder)
+
+
+class CatchUpTests(unittest.TestCase):
+    def make(self):
+        self.calls = []
+
+        def decode(audio, final):
+            self.calls.append(final)
+            return "ja", "final" if final else "draft"
+        decode.language = "ja"
+        return Captions(lambda frame: float(abs(frame[0]) > 0.1), decode)
+
+    def test_late_audio_decodes_only_the_newest_preview(self):
+        audio = pcm([6000]*75)
+        self.assertEqual([e["endMs"] for e in self.make().feed(audio)], [800, 1600, 2400])
+        late = self.make().feed(audio, catch_up=True)
+        self.assertEqual([(e["type"], e["endMs"]) for e in late], [("partial", 2400)])
+        self.assertEqual(self.calls, [False])
+
+    def test_catching_up_keeps_the_same_finals(self):
+        audio = pcm([6000]*75 + [0]*END_FRAMES + [6000]*40 + [0]*20)
+        finals = lambda events: [(e["id"], e["endMs"], e["text"]) for e in events if e["type"] == "final"]
+        live = self.make().feed(audio)
+        late = self.make().feed(audio, catch_up=True)
+        self.assertEqual(finals(late), finals(live))
+        # The second sentence is still open, so its newest preview ends the batch.
+        self.assertEqual(late[-1]["type"], "partial")
+        self.assertEqual(late[-1]["id"], 1)
+
+    def test_no_preview_when_none_is_due(self):
+        stream = self.make()
+        stream.feed(pcm([6000]*30))
+        self.assertEqual(stream.feed(pcm([6000]*10), catch_up=True), [])
