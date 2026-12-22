@@ -18,8 +18,8 @@ final class MenuApp: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         item.button?.image = NSImage(systemSymbolName:"waveform.circle",accessibilityDescription:"AudioSense")
         let menu = NSMenu()
-        for (label,action) in [("面试助手",#selector(reveal)),("显示 / 收起  ⌥ ⇧ H",#selector(toggle)),
-                               ("生成回答  ⌥ Space",#selector(answer)),("鼠标穿透  ⌥ ⇧ P",#selector(passthrough)),
+        for (label,action) in [("面试助手",#selector(reveal)),("显示 / 收起  ⌃ ⌥ H",#selector(toggle)),
+                               ("生成回答  ⌃ ⌥ A",#selector(answer)),("鼠标穿透  ⌃ ⌥ P",#selector(passthrough)),
                                ("结束面试",#selector(stop)),("退出",#selector(quit))] {
             let entry = menu.addItem(withTitle:label,action:action,keyEquivalent:"")
             entry.target = self
@@ -94,15 +94,21 @@ final class MenuApp: NSObject, NSApplicationDelegate {
     }
     func register() {
         model.hotkeyWarning = ""
-        for (i,code) in [kVK_Space,kVK_ANSI_H,kVK_ANSI_P].enumerated() {
+        // Since macOS 15 a global shortcut needs a modifier besides Option and Shift, so these use Control.
+        // ⌃ ⌥ Space is left alone: it often switches input sources.
+        var failed: [String] = []
+        for (i,(code,name)) in [(kVK_ANSI_A,"⌃ ⌥ A"),(kVK_ANSI_H,"⌃ ⌥ H"),(kVK_ANSI_P,"⌃ ⌥ P")].enumerated() {
             var key: EventHotKeyRef?
-            let flags = UInt32(optionKey | (i == 0 ? 0 : shiftKey))
+            let flags = UInt32(controlKey | optionKey)
             if RegisterEventHotKey(UInt32(code),flags,EventHotKeyID(signature:0x41534956,id:UInt32(i+1)),GetApplicationEventTarget(),0,&key) == noErr, let key {
                 keys.append(key)
             } else {
-                model.hotkeyWarning = "部分快捷键已被占用，请使用菜单栏操作。"
-                model.notice = model.hotkeyWarning
+                failed.append(name)
             }
+        }
+        if !failed.isEmpty {
+            model.hotkeyWarning = failed.joined(separator:"、") + " 无法注册，可能已被其他应用占用，请使用菜单栏操作。"
+            model.notice = model.hotkeyWarning
         }
     }
     @objc func reveal() {
