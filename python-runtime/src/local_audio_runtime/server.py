@@ -507,6 +507,26 @@ def _log_recognizer_failure(task: asyncio.Task) -> None:
         logger.error("Could not load question recognition", exc_info=task.exception())
 
 
+# At most about 30 s of browser packets in one decode, so a long outage cannot build one huge batch.
+CATCH_UP_MESSAGES = 480
+
+
+def _is_audio(message) -> bool:
+    return message["type"] == "websocket.receive" and message.get("bytes") is not None
+
+
+async def _read_socket(websocket: WebSocket, inbox: asyncio.Queue) -> None:
+    try:
+        while True:
+            message = await websocket.receive()
+            inbox.put_nowait(message)
+            if message["type"] == "websocket.disconnect":
+                return
+    except Exception:
+        # The caption loop must not wait for its idle timeout on a socket that is already gone.
+        inbox.put_nowait({"type": "websocket.disconnect"})
+
+
 @app.websocket("/ws/captions")
 async def captions_socket(websocket: WebSocket) -> None:
     from .captions import Captions, DualCaptions, StreamingVad, open_decoder
@@ -514,7 +534,7 @@ async def captions_socket(websocket: WebSocket) -> None:
     from .question_recognition import QuestionRecognizer
 
     global _recognizer
-    translations = None
+    translations = reader = None
     await websocket.accept()
     language = websocket.query_params.get("language", "auto")
     target = websocket.query_params.get("target", "off")
@@ -542,16 +562,22 @@ async def captions_socket(websocket: WebSocket) -> None:
                 _recognizer = asyncio.create_task(asyncio.to_thread(QuestionRecognizer, config))
                 _recognizer.add_done_callback(_log_recognizer_failure)
             await websocket.send_json({"type": "ready", "target": target if translations else None})
+            # Read in the background, so audio that arrives during a decode is waiting as one batch.
+            inbox: asyncio.Queue = asyncio.Queue()
+            reader = asyncio.create_task(_read_socket(websocket, inbox))
             while True:
-                message = await asyncio.wait_for(websocket.receive(), timeout=30)
-                if message["type"] == "websocket.disconnect":
+                batch = [await asyncio.wait_for(inbox.get(), timeout=30)]
+                while not inbox.empty() and len(batch) < CATCH_UP_MESSAGES and _is_audio(batch[-1]):
+                    batch.append(inbox.get_nowait())
+                if batch[-1]["type"] == "websocket.disconnect":
                     return
-                stop = message.get("text") == "stop"
-                pcm = message.get("bytes", b"")
-                if not stop and (not pcm or len(pcm) > 32000 or len(pcm) % frame_bytes):
+                stop = batch[-1].get("text") == "stop"
+                chunks = [message.get("bytes", b"") for message in (batch[:-1] if stop else batch)]
+                if any(not pcm or len(pcm) > 32000 or len(pcm) % frame_bytes for pcm in chunks):
                     await websocket.close(code=1003, reason="Expected 16 kHz PCM16")
                     return
-                for event in await asyncio.to_thread(stream.feed, pcm, stop):
+                pcm = b"".join(chunks)
+                for event in await asyncio.to_thread(stream.feed, pcm, stop, len(chunks) > 1):
                     await websocket.send_json(event)
                     if translations and event.get("track") != "self":
                         await translations.submit(event)
@@ -570,6 +596,9 @@ async def captions_socket(websocket: WebSocket) -> None:
             if websocket.application_state == WebSocketState.CONNECTED:
                 await websocket.close(code=1011)
         finally:
+            if reader is not None:
+                reader.cancel()
+                await asyncio.gather(reader, return_exceptions=True)
             if translations:
                 await translations.close()
             if hasattr(decoder, "close"):

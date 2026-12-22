@@ -215,8 +215,11 @@ class Captions:
             self.last_preview = len(self.frames)
         events.append({**self.preview_text, "endMs": self.elapsed * 32, "pause": True})
 
-    def feed(self, pcm: bytes, stop=False):
+    def feed(self, pcm: bytes, stop=False, catch_up=False):
+        # With catch_up, the audio arrived late: only the newest preview is still worth showing,
+        # so decode one at the end instead of one for every 800 ms on the way.
         events = []
+        due = False
         data = self.pending + pcm
         if stop and len(data) % (FRAME * 2):
             data += bytes(-len(data) % (FRAME * 2))
@@ -228,6 +231,7 @@ class Captions:
             if (getattr(self.decode, "language", "auto") == "auto" and prob >= 0.5 and self.quiet >= SWITCH_PAUSE and self.voiced >= 10
                     and self.prefix_frames + len(self.frames) <= MAX_FRAMES - 5):
                 self._cache_prefix(events)
+                due = False
             self.elapsed += 1
             if not self.frames:
                 if prob < 0.5:
@@ -243,16 +247,26 @@ class Captions:
                 self.quiet += 1
             if self.quiet >= END_FRAMES or self.prefix_frames + len(self.frames) >= MAX_FRAMES:
                 self._finish(events)
+                due = False
             elif (self.previews and not stop and not self.quiet and self.voiced >= 5
                   and len(self.frames) - self.last_preview >= 25):
-                self.preview_text = self._caption(events, False)
-                events.append(self.preview_text)
-                self.last_preview = len(self.frames)
+                if catch_up:
+                    due = True
+                else:
+                    self._preview(events)
             elif self.pauses and not stop and self.quiet == PAUSE_FRAMES and self.voiced >= 5:
                 self._pause(events)
+                due = False
         if stop and self.frames:
             self._finish(events)
+        elif due and self.frames:
+            self._preview(events)
         return events
+
+    def _preview(self, events):
+        self.preview_text = self._caption(events, False)
+        events.append(self.preview_text)
+        self.last_preview = len(self.frames)
 
 
 class DualCaptions:
@@ -268,10 +282,10 @@ class DualCaptions:
             "self": Captions(make_vad(), decode, previews=False, first_id=1, id_step=2),
         }
 
-    def feed(self, pcm: bytes, stop=False):
+    def feed(self, pcm: bytes, stop=False, catch_up=False):
         samples = np.frombuffer(pcm, dtype="<i2").reshape(-1, 2)
         return [
             {**event, "track": track}
             for channel, (track, stream) in enumerate(self.tracks.items())
-            for event in stream.feed(samples[:, channel].tobytes(), stop)
+            for event in stream.feed(samples[:, channel].tobytes(), stop, catch_up)
         ]
