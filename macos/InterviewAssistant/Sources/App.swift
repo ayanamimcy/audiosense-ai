@@ -18,13 +18,28 @@ final class MenuApp: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         item.button?.image = NSImage(systemSymbolName:"waveform.circle",accessibilityDescription:"AudioSense")
         let menu = NSMenu()
-        for (label,action) in [("面试助手",#selector(reveal)),("显示 / 收起  ⌥ ⇧ H",#selector(toggle)),
-                               ("生成回答  ⌥ Space",#selector(answer)),("鼠标穿透  ⌥ ⇧ P",#selector(passthrough)),
+        for (label,action) in [("面试助手",#selector(reveal)),("显示 / 收起  ⌃ ⌥ H",#selector(toggle)),
+                               ("生成回答  ⌃ ⌥ A",#selector(answer)),("鼠标穿透  ⌃ ⌥ P",#selector(passthrough)),
                                ("结束面试",#selector(stop)),("退出",#selector(quit))] {
             let entry = menu.addItem(withTitle:label,action:action,keyEquivalent:"")
             entry.target = self
         }
         item.menu = menu
+        // A menu bar app has no visible main menu, but text fields still take ⌘C, ⌘V and the rest from it.
+        let edit = NSMenu(title:"编辑")
+        edit.addItem(withTitle:"撤销",action:Selector(("undo:")),keyEquivalent:"z")
+        edit.addItem(withTitle:"重做",action:Selector(("redo:")),keyEquivalent:"z").keyEquivalentModifierMask = [.command,.shift]
+        edit.addItem(.separator())
+        edit.addItem(withTitle:"剪切",action:#selector(NSText.cut(_:)),keyEquivalent:"x")
+        edit.addItem(withTitle:"复制",action:#selector(NSText.copy(_:)),keyEquivalent:"c")
+        edit.addItem(withTitle:"粘贴",action:#selector(NSText.paste(_:)),keyEquivalent:"v")
+        edit.addItem(withTitle:"全选",action:#selector(NSText.selectAll(_:)),keyEquivalent:"a")
+        let editItem = NSMenuItem()
+        editItem.submenu = edit
+        let bar = NSMenu()
+        bar.addItem(NSMenuItem())
+        bar.addItem(editItem)
+        NSApp.mainMenu = bar
         settings.title = "AudioSense Interview"
         settings.isReleasedWhenClosed = false
         let form = NSHostingController(rootView:SettingsView(model:model))
@@ -79,15 +94,21 @@ final class MenuApp: NSObject, NSApplicationDelegate {
     }
     func register() {
         model.hotkeyWarning = ""
-        for (i,code) in [kVK_Space,kVK_ANSI_H,kVK_ANSI_P].enumerated() {
+        // Since macOS 15 a global shortcut needs a modifier besides Option and Shift, so these use Control.
+        // ⌃ ⌥ Space is left alone: it often switches input sources.
+        var failed: [String] = []
+        for (i,(code,name)) in [(kVK_ANSI_A,"⌃ ⌥ A"),(kVK_ANSI_H,"⌃ ⌥ H"),(kVK_ANSI_P,"⌃ ⌥ P")].enumerated() {
             var key: EventHotKeyRef?
-            let flags = UInt32(optionKey | (i == 0 ? 0 : shiftKey))
+            let flags = UInt32(controlKey | optionKey)
             if RegisterEventHotKey(UInt32(code),flags,EventHotKeyID(signature:0x41534956,id:UInt32(i+1)),GetApplicationEventTarget(),0,&key) == noErr, let key {
                 keys.append(key)
             } else {
-                model.hotkeyWarning = "部分快捷键已被占用，请使用菜单栏操作。"
-                model.notice = model.hotkeyWarning
+                failed.append(name)
             }
+        }
+        if !failed.isEmpty {
+            model.hotkeyWarning = failed.joined(separator:"、") + " 无法注册，可能已被其他应用占用，请使用菜单栏操作。"
+            model.notice = model.hotkeyWarning
         }
     }
     @objc func reveal() {

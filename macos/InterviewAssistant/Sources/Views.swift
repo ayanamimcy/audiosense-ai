@@ -74,7 +74,7 @@ struct SettingsView: View {
             if !model.status.isEmpty { Text(model.status).foregroundStyle(.secondary).textSelection(.enabled) }
             if !model.hotkeyWarning.isEmpty { Text(model.hotkeyWarning).foregroundStyle(.orange) }
             HStack {
-                Text("⌥ Space  回答     ⌥ ⇧ H  显隐     ⌥ ⇧ P  穿透").font(.caption)
+                Text("⌃ ⌥ A  回答     ⌃ ⌥ H  显隐     ⌃ ⌥ P  穿透").font(.caption)
                 Spacer()
                 Button("退出") { NSApp.terminate(nil) }
             }
@@ -103,7 +103,7 @@ struct Overlay: View {
                     }
                 }
                 Spacer()
-                Button(action:pass) { Image(systemName:"cursorarrow.rays") }.help("鼠标穿透 · ⌥ ⇧ P 恢复，也可使用菜单栏")
+                Button(action:pass) { Image(systemName:"cursorarrow.rays") }.help("鼠标穿透 · ⌃ ⌥ P 恢复，也可使用菜单栏")
                 Button(action:hide) { Image(systemName:"minus") }.help("收起，仍在采集")
                 Button { model.stop() } label:{ Image(systemName:"stop.circle.fill").foregroundStyle(.orange) }.help("结束")
             }
@@ -127,7 +127,7 @@ struct Overlay: View {
                 }.frame(maxWidth:.infinity,alignment:.leading)
             }
             HStack(spacing:12) {
-                Button(action:model.draft) { Label(model.generate ? "回答  ⌥ Space":"查稿  ⌥ Space",systemImage:"sparkles") }
+                Button(action:model.draft) { Label(model.generate ? "回答  ⌃ ⌥ A":"查稿  ⌃ ⌥ A",systemImage:"sparkles") }
                     .disabled(model.paused).foregroundStyle(.mint)
                 if !model.practice {
                     Button(action:model.pause) { Image(systemName:model.paused ? "play.fill":"pause.fill") }
